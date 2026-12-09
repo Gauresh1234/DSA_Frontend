@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>FinConnect CAPTCHA Test</title>
+</head>
+<body style="font-family:Arial;padding:40px;background:#f4f6f9">
+
+<div style="background:white;padding:30px;width:450px;border-radius:12px">
+    <h2>FinConnect CAPTCHA</h2>
+
+    <img id="captcha" alt="CAPTCHA">
+
+    <br><br>
+
+    <button onclick="loadCaptcha()">Refresh CAPTCHA</button>
+
+    <p><strong>CAPTCHA ID:</strong></p>
+    <input id="captchaIdDisplay" readonly style="width:100%;">
+
+    <br><br>
+
+    <input id="answer" placeholder="Enter CAPTCHA characters">
+
+    <button onclick="verifyCaptcha()">Verify</button>
+
+    <p id="status"></p>
+</div>
+
+<script>
+let captchaId = '';
+
+async function loadCaptcha() {
+    const response = await fetch('http://localhost:5000/api/captcha/generate');
+    const data = await response.json();
+
+    captchaId = data.captchaId;
+
+    document.getElementById('captchaIdDisplay').value = captchaId;
+
+    document.getElementById('captcha').src =
+        'data:image/svg+xml;charset=utf-8,' +
+        encodeURIComponent(data.image);
+
+    document.getElementById('answer').value = '';
+    document.getElementById('status').textContent = 'New CAPTCHA loaded.';
+}
+
+async function verifyCaptcha() {
+    const answer = document.getElementById('answer').value;
+
+    const response = await fetch('http://localhost:5000/api/captcha/verify', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({captchaId, answer})
+    });
+
+    const data = await response.json();
+
+    document.getElementById('status').textContent = data.message;
+}
+
+loadCaptcha();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,13 @@
+node_modules
+logs
+*.log
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Local test artefacts (session cookies, personal test data, backups)
+*cookies*.txt
+registration-test.json
+*.backup
