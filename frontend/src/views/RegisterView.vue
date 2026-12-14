@@ -308,6 +308,7 @@ watch(showPopup, async visible => {
 })
 
 function verifyRegistrationOtp() {
+  sessionStorage.setItem('finconnect-registration-email', form.email.trim().toLowerCase())
   router.push({
     path: '/verify-registration-otp',
     query: { customerId: registeredCustomerId.value },
@@ -322,6 +323,8 @@ function handlePopupAction() {
     verifyRegistrationOtp()
   } else if (type === 'duplicate') {
     goToLogin()
+  } else if (type === 'warning' && registeredCustomerId.value) {
+    verifyRegistrationOtp()
   }
 }
 
@@ -651,13 +654,14 @@ async function handleRegistration() {
 
     if (response.success) {
       registeredCustomerId.value = response.customerId
+      sessionStorage.setItem('finconnect-registration-email', form.email.trim().toLowerCase())
       registrationComplete.value = true
       successMessage.value =
         response.message || 'Your registration has been submitted successfully.'
 
       openPopup(
         'Registration successful',
-        'Your account has been created. We have sent a verification code to your email address. Please verify your email to activate your account. You can log in after verification.',
+        response.message || 'Your account is ready for email verification. Check your inbox and spam folder, or resend the code from the verification page.',
         'success'
       )
 
@@ -1186,7 +1190,7 @@ onMounted(() => {
         <p class="fc-row-wrap fc-strong" style="margin: 0; color: var(--fc-green-ink)">
           <CircleCheck :size="20" aria-hidden="true" />Account created
         </p>
-        <p class="fc-note">{{ successMessage }} Check your email for a six-digit code to activate it.</p>
+        <p class="fc-note">{{ successMessage }} Check your inbox and spam folder. If the code does not arrive, use Resend code on the verification page.</p>
         <div>
           <button type="button" class="fc-btn" @click="verifyRegistrationOtp">Verify my email</button>
         </div>
@@ -1260,6 +1264,7 @@ onMounted(() => {
           <button ref="popupActionButton" type="button" class="fc-btn" @click="handlePopupAction">
             <template v-if="popupType === 'success'">Verify my email</template>
             <template v-else-if="popupType === 'duplicate'">Go to login</template>
+            <template v-else-if="popupType === 'warning' && registeredCustomerId">Continue to verification</template>
             <template v-else>Close</template>
           </button>
         </div>

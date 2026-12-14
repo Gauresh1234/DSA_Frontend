@@ -7,14 +7,7 @@ import {
   Coins,
 } from '@lucide/vue'
 
-/*
- * Loan categories shown in the brand showcase and on the dashboard.
- *
- * The `example` values only pre-fill the EMI calculator so customers can
- * explore. They are illustrative, not offers: actual rates and tenures
- * depend on the lending partner. Edit this list to match the products
- * FinConnect actually offers.
- */
+/* Loan categories shown in the brand showcase and customer dashboard. */
 export const loanProducts = [
   {
     key: 'home',
@@ -24,7 +17,6 @@ export const loanProducts = [
     icon: House,
     color: '#2F6FEB',
     soft: '#EAF1FF',
-    example: { amount: 2500000, rate: 8.5, years: 20 },
   },
   {
     key: 'personal',
@@ -34,7 +26,6 @@ export const loanProducts = [
     icon: UserRound,
     color: '#7A5AF8',
     soft: '#F1EDFF',
-    example: { amount: 500000, rate: 11, years: 5 },
   },
   {
     key: 'business',
@@ -44,7 +35,6 @@ export const loanProducts = [
     icon: BriefcaseBusiness,
     color: '#0E9F77',
     soft: '#E6F7F1',
-    example: { amount: 1500000, rate: 12, years: 7 },
   },
   {
     key: 'car',
@@ -54,7 +44,6 @@ export const loanProducts = [
     icon: CarFront,
     color: '#EE6A45',
     soft: '#FFF0EB',
-    example: { amount: 800000, rate: 9, years: 5 },
   },
   {
     key: 'education',
@@ -64,7 +53,6 @@ export const loanProducts = [
     icon: GraduationCap,
     color: '#D9A323',
     soft: '#FDF5DF',
-    example: { amount: 1000000, rate: 9.5, years: 10 },
   },
   {
     key: 'gold',
@@ -74,6 +62,5 @@ export const loanProducts = [
     icon: Coins,
     color: '#C2410C',
     soft: '#FFF1E6',
-    example: { amount: 200000, rate: 9, years: 2 },
   },
 ]

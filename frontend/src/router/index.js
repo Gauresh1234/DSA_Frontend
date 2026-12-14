@@ -4,7 +4,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 const routes = [
   {
     path: '/',
-    redirect: '/register',
+    redirect: '/login',
   },
   {
     path: '/register',
@@ -27,9 +27,24 @@ const routes = [
     component: () => import('../views/VerifyRegistrationOtpView.vue'),
   },
   {
+    path: '/dashboards',
+    name: 'DSADashboards',
+    component: () => import('../views/DSADashboardsView.vue'),
+  },
+  {
     path: '/dashboard',
     name: 'CustomerDashboard',
     component: () => import('../views/CustomerDashboardView.vue'),
+  },
+  {
+    path: '/enquiries/new',
+    name: 'NewEnquiry',
+    component: () => import('../views/EnquiryWizardView.vue'),
+  },
+  {
+    path: '/enquiries/:id',
+    name: 'EnquiryDetails',
+    component: () => import('../views/EnquiryDetailsView.vue'),
   },
   {
     path: '/terms',
@@ -51,7 +66,7 @@ const routes = [
   },
   {
     path: '/:pathMatch(.*)*',
-    redirect: '/register',
+    redirect: '/login',
   },
 ]
 

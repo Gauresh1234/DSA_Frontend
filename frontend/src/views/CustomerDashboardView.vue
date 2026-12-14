@@ -3,14 +3,11 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } 
 import { useRouter } from 'vue-router'
 import {
   AtSign,
-  BadgeCheck,
   Calculator,
   CircleAlert,
   CircleHelp,
   FileText,
-  Fingerprint,
   KeyRound,
-  LayoutDashboard,
   LoaderCircle,
   LogOut,
   Mail,
@@ -22,37 +19,33 @@ import {
 
 import FinConnectLogo from '@/components/auth/FinConnectLogo.vue'
 import { loanProducts } from '@/data/loanProducts'
-import { getCurrentCustomer, logoutCustomer } from '@/services/api'
+import { getCurrentCustomer, getEnquiries, logoutCustomer } from '@/services/api'
+import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
 
 const router = useRouter()
 
 const NAV = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'applications', label: 'My applications', icon: FileText },
+  { id: 'applications', label: 'My enquiries', icon: FileText },
   { id: 'calculator', label: 'EMI calculator', icon: Calculator },
   { id: 'profile', label: 'Profile and security', icon: ShieldCheck },
 ]
 
-const activeSection = ref('overview')
+const activeSection = ref('applications')
 
 const customer = ref(null)
 const loading = ref(true)
 const loadError = ref('')
+const enquiryError = ref('')
 const loggingOut = ref(false)
 const logoutError = ref('')
+const enquiries = ref([])
+const ENQUIRY_STEPS = ['Loan need', 'Verify and consent', 'About you', 'KYC (DigiLocker)', 'Work and income', 'Property', 'Co-applicants', 'Documents', 'Eligibility and lender', 'Review and submit']
 
 let observer = null
 
 /* ------------------------------------------------------------------
  * Customer profile (real data from /auth/me)
  * ------------------------------------------------------------------ */
-
-const greeting = computed(() => {
-  const hour = new Date().getHours()
-  if (hour < 12) return 'Good morning'
-  if (hour < 17) return 'Good afternoon'
-  return 'Good evening'
-})
 
 const today = new Intl.DateTimeFormat('en-IN', {
   weekday: 'long',
@@ -65,6 +58,23 @@ const fullName = computed(() =>
   customer.value ? `${customer.value.firstName} ${customer.value.lastName}`.trim() : ''
 )
 
+const dashboardKpis = computed(() => {
+  const records = enquiries.value
+  const requestedAmount = records.reduce((total, item) => {
+    const amountInLakhs = Number(item.formData?.amount) || 0
+    return total + amountInLakhs * 100_000
+  }, 0)
+
+  return [
+    { label: 'My enquiries', value: records.length },
+    { label: 'In progress', value: records.filter(item => item.status !== 'disbursed').length },
+    { label: 'Disbursed', value: records.filter(item => item.status === 'disbursed').length },
+    { label: 'Requested amount', value: formatRupees(requestedAmount) },
+  ]
+})
+
+const enquiriesWithLender = computed(() => enquiries.value.filter(item => item.status === 'with_lender'))
+
 const initials = computed(() => {
   if (!customer.value) return ''
   const first = customer.value.firstName?.[0] ?? ''
@@ -72,17 +82,10 @@ const initials = computed(() => {
   return (first + last).toUpperCase() || '?'
 })
 
-const isActive = computed(() => customer.value?.status === 'active')
-
-const statusLabel = computed(() => {
-  const status = customer.value?.status
-  if (!status) return 'Unknown'
-  return status.charAt(0).toUpperCase() + status.slice(1)
-})
-
 async function loadCustomer() {
   loading.value = true
   loadError.value = ''
+  enquiryError.value = ''
 
   try {
     const response = await getCurrentCustomer()
@@ -102,8 +105,18 @@ async function loadCustomer() {
     loadError.value = !error.response
       ? 'We could not reach FinConnect. Check your connection and try again.'
       : error.response.data?.message || 'Unable to load your account right now.'
+    return
   } finally {
     loading.value = false
+  }
+
+  try {
+    enquiries.value = await getEnquiries()
+  } catch (error) {
+    enquiries.value = []
+    enquiryError.value = error.response?.status === 404
+      ? 'The backend on port 5000 is still running without the enquiry routes. Restart it from the updated backend folder, then retry.'
+      : error.response?.data?.message || 'We could not load your enquiries. Retry when the backend is available.'
   }
 
   if (customer.value) {
@@ -174,17 +187,13 @@ function observeSections() {
  * ------------------------------------------------------------------ */
 
 const LIMITS = {
-  amount: { min: 50000, max: 10000000, step: 10000 },
-  rate: { min: 5, max: 24, step: 0.1 },
-  years: { min: 1, max: 30, step: 1 },
+  amount: { min: 0, max: 10000000, step: 10000 },
+  rate: { min: 0, max: 24, step: 0.1 },
+  years: { min: 0, max: 30, step: 1 },
 }
 
 const selectedProduct = ref(loanProducts[0].key)
-const calc = reactive({ ...loanProducts[0].example })
-
-const product = computed(() =>
-  loanProducts.find(item => item.key === selectedProduct.value) ?? loanProducts[0]
-)
+const calc = reactive({ amount: 0, rate: 0, years: 0 })
 
 function clamp(value, { min, max }) {
   return Math.min(max, Math.max(min, Number(value) || min))
@@ -195,12 +204,13 @@ function selectProduct(key) {
   if (!match) return
 
   selectedProduct.value = key
-  calc.amount = match.example.amount
-  calc.rate = match.example.rate
-  calc.years = match.example.years
 }
 
 const emi = computed(() => {
+  if (!(Number(calc.amount) > 0 && Number(calc.rate) > 0 && Number(calc.years) > 0)) {
+    return { principal: 0, months: 0, monthly: 0, total: 0, interest: 0, principalShare: 0 }
+  }
+
   const principal = clamp(calc.amount, LIMITS.amount)
   const months = clamp(calc.years, LIMITS.years) * 12
   const monthlyRate = clamp(calc.rate, LIMITS.rate) / 12 / 100
@@ -268,6 +278,31 @@ watch(
 )
 
 const sectionTitle = computed(() => NAV.find(item => item.id === activeSection.value)?.label ?? 'Overview')
+
+function formatEnquiryDate(value) {
+  return value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value)) : 'just now'
+}
+
+function startEnquiry(resume = false, id = '') {
+  router.push({ name: 'NewEnquiry', query: resume && id ? { resume: '1', id: String(id) } : resume ? { resume: '1' } : {} })
+}
+
+function viewEnquiry(id) {
+  router.push({ name: 'EnquiryDetails', params: { id } })
+}
+
+function startEnquiryWithEstimate() {
+  const selected = loanProducts.find(item => item.key === selectedProduct.value) || loanProducts[0]
+  const productName = selected.name === 'Car loan' ? 'Vehicle loan' : selected.name
+  const query = { product: productName }
+  if (Number(calc.amount) > 0) query.amount = String((Number(calc.amount) / 100000).toFixed(1))
+  if (Number(calc.years) > 0) query.tenure = String(calc.years)
+  router.push({ name: 'NewEnquiry', query })
+}
+
+function enquiryStatusLabel(status) {
+  return String(status || 'draft').replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase())
+}
 
 onMounted(loadCustomer)
 
@@ -366,93 +401,73 @@ onBeforeUnmount(() => {
             <p>{{ logoutError }}</p>
           </div>
 
-          <!-- Overview -->
-          <section id="overview" class="db-section" aria-labelledby="overview-title">
-            <div class="db-hero">
-              <div class="db-hero__main">
-                <span class="db-hero__chip" :class="{ 'is-warn': !isActive }">
-                  <BadgeCheck :size="14" aria-hidden="true" />
-                  Account {{ statusLabel.toLowerCase() }}
-                </span>
-                <h1 id="overview-title" class="db-hero__title">{{ greeting }}, {{ customer.firstName }}</h1>
-                <p class="db-hero__text">
-                  Estimate the monthly payment for any loan type, then keep your details ready for when you apply.
-                </p>
-                <div class="fc-row-wrap">
-                  <button type="button" class="fc-btn db-hero__primary" @click="scrollToSection('calculator')">
-                    Estimate your EMI
-                  </button>
-                  <button type="button" class="fc-btn db-hero__ghost" @click="scrollToSection('profile')">
-                    View your profile
-                  </button>
-                </div>
-              </div>
+          <div v-if="enquiryError" class="fc-alert fc-alert--error db-enquiry-error" role="alert">
+            <CircleAlert :size="18" aria-hidden="true" />
+            <div><p class="fc-alert__title">My enquiries could not load</p><p>{{ enquiryError }}</p></div>
+            <button type="button" class="fc-btn fc-btn--secondary" @click="loadCustomer">Try again</button>
+          </div>
 
-              <button type="button" class="db-hero__estimate" @click="scrollToSection('calculator')">
-                <span class="db-hero__estimate-label">
-                  <component :is="product.icon" :size="16" aria-hidden="true" />
-                  {{ product.name }} estimate
-                </span>
-                <span class="db-hero__estimate-value">{{ formatRupees(shownEmi) }}<small>/month</small></span>
-                <span class="db-hero__estimate-meta">
-                  {{ formatRupees(emi.principal) }} at {{ calc.rate }}% for {{ calc.years }} {{ calc.years === 1 ? 'year' : 'years' }}
-                </span>
-              </button>
-            </div>
-
-            <div v-if="!isActive" class="fc-card fc-card--warn fc-stack-xs">
-              <span class="fc-strong">Needs your attention</span>
-              <p class="fc-note" style="color: var(--fc-orange-ink)">
-                Your account isn't active, so some services are unavailable. Contact FinConnect support to reactivate it.
-              </p>
-            </div>
-
-            <div class="db-stats">
-              <div class="db-stat">
-                <span class="db-stat__icon" style="--c: var(--fc-green); --s: var(--fc-green-soft)"><BadgeCheck :size="20" aria-hidden="true" /></span>
-                <div>
-                  <span class="fc-note">Account status</span>
-                  <p class="db-stat__value">{{ statusLabel }}</p>
-                  <span class="fc-note">{{ isActive ? 'Every service is available' : 'Contact support for help' }}</span>
-                </div>
-              </div>
-              <div class="db-stat">
-                <span class="db-stat__icon" style="--c: var(--fc-blue); --s: var(--fc-blue-soft)"><FileText :size="20" aria-hidden="true" /></span>
-                <div>
-                  <span class="fc-note">Loan applications</span>
-                  <p class="db-stat__value">0</p>
-                  <span class="fc-note">Nothing in progress</span>
-                </div>
-              </div>
-              <div class="db-stat">
-                <span class="db-stat__icon" style="--c: var(--fc-amber-ink); --s: var(--fc-amber-soft)"><Fingerprint :size="20" aria-hidden="true" /></span>
-                <div>
-                  <span class="fc-note">Customer ID</span>
-                  <p class="db-stat__value">{{ customer.id }}</p>
-                  <span class="fc-note">Quote this when you contact us</span>
-                </div>
-              </div>
-            </div>
+          <section class="db-kpis" aria-label="Your enquiry summary">
+            <article v-for="item in dashboardKpis" :key="item.label" class="db-kpi">
+              <span>{{ item.label }}</span>
+              <strong>{{ item.value }}</strong>
+            </article>
           </section>
 
-          <!-- Applications -->
+          <!-- My enquiries -->
           <section id="applications" class="db-section db-card" aria-labelledby="applications-title">
-            <h2 id="applications-title" class="fc-h2">My applications</h2>
-            <div class="db-empty">
-              <span class="db-empty__icon"><FileText :size="24" aria-hidden="true" /></span>
-              <strong>You haven't applied for a loan yet</strong>
-              <p>Estimate your monthly payment first, so you know what fits your budget.</p>
-              <button type="button" class="fc-btn fc-btn--secondary" @click="scrollToSection('calculator')">
-                Open the EMI calculator
-              </button>
+            <div class="db-enquiries__heading">
+              <div>
+                <h2 id="applications-title" class="fc-h2">My enquiries</h2>
+                <p class="fc-note">Your saved and submitted loan enquiries, all in one place.</p>
+              </div>
+              <button type="button" class="fc-btn" @click="startEnquiry()">+ New enquiry</button>
             </div>
+            <div v-if="enquiriesWithLender.length" class="db-attention">
+              <div>
+                <strong>Enquiries with a lender</strong>
+                <p>{{ enquiriesWithLender.length }} {{ enquiriesWithLender.length === 1 ? 'enquiry is' : 'enquiries are' }} being reviewed by a lender.</p>
+              </div>
+              <button type="button" class="fc-btn fc-btn--secondary" @click="viewEnquiry(enquiriesWithLender[0].id)">View enquiry</button>
+            </div>
+            <div v-if="!enquiries.length" class="db-empty">
+              <span class="db-empty__icon"><FileText :size="24" aria-hidden="true" /></span>
+              <strong>No enquiries yet</strong>
+              <p>Start an enquiry and your saved progress and lender updates will appear here.</p>
+              <button type="button" class="fc-btn" @click="startEnquiry()">+ New enquiry</button>
+            </div>
+            <article v-for="item in enquiries" :key="item.id" class="db-enquiry-card">
+              <div class="db-enquiry-card__top">
+                <div>
+                  <h3>{{ item.product }} · ₹{{ item.formData?.amount || '0' }} lakh</h3>
+                  <p>{{ item.enquiryCode }} · started {{ formatEnquiryDate(item.createdAt) }} · updated {{ formatEnquiryDate(item.updatedAt) }}</p>
+                </div>
+                <span class="db-status" :class="{ 'is-draft': item.status === 'draft' }">{{ enquiryStatusLabel(item.status) }}</span>
+              </div>
+              <template v-if="item.status === 'draft'">
+                <p class="db-enquiry-card__step">Step {{ item.currentStep + 1 }} of 10 · next: {{ ENQUIRY_STEPS[item.currentStep] || 'Review and submit' }}</p>
+                <div class="fc-progress" role="progressbar" :aria-valuenow="getEnquiryProgress(item)" aria-valuemin="0" aria-valuemax="100"><span :style="{ width: `${getEnquiryProgress(item)}%` }"></span></div>
+                <div class="fc-row-wrap db-enquiry-card__actions">
+                  <button type="button" class="fc-btn" @click="startEnquiry(true, item.id)">Continue where you left off</button>
+                  <button type="button" class="fc-btn fc-btn--secondary" @click="viewEnquiry(item.id)">View details</button>
+                </div>
+              </template>
+              <template v-else>
+                <div class="db-stage-track" aria-label="Application status">
+                  <div v-for="(stage, index) in ['Submitted', 'Documents verified', 'With lender', 'Sanctioned', 'Disbursed']" :key="stage" :class="{ 'is-done': index < getEnquiryStage(item.status), 'is-current': index === getEnquiryStage(item.status) }">
+                    <span></span><small>{{ stage }}</small>
+                  </div>
+                </div>
+                <button type="button" class="fc-btn db-enquiry-card__actions" @click="viewEnquiry(item.id)">View and update</button>
+              </template>
+            </article>
           </section>
 
           <!-- Calculator -->
           <section id="calculator" class="db-section db-card" aria-labelledby="calculator-title">
             <div>
               <h2 id="calculator-title" class="fc-h2">EMI calculator</h2>
-              <p class="fc-note" style="margin-top: 4px">Choose a loan type to load typical values, then adjust them.</p>
+              <p class="fc-note" style="margin-top: 4px">Choose a loan type and enter your amount, rate and tenure to estimate an EMI.</p>
             </div>
 
             <div class="db-products" role="radiogroup" aria-label="Loan type">
@@ -575,6 +590,7 @@ onBeforeUnmount(() => {
             <p class="fc-note">
               This is an estimate. Your lending partner sets the final rate and tenure after an eligibility check.
             </p>
+            <button type="button" class="fc-btn" @click="startEnquiryWithEstimate">Start an enquiry with these values</button>
           </section>
 
           <!-- Profile -->
@@ -593,7 +609,7 @@ onBeforeUnmount(() => {
                 <span class="db-row-label"><Mail :size="16" aria-hidden="true" />Email</span>
                 <span class="fc-row-wrap">
                   <span class="fc-row__value">{{ customer.email }}</span>
-                  <span v-if="isActive" class="fc-chip fc-chip--ok">Verified</span>
+                  <span v-if="customer.status === 'active'" class="fc-chip fc-chip--ok">Verified</span>
                 </span>
               </div>
               <div class="fc-row">
@@ -1030,6 +1046,78 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 
+.db-enquiries__heading,
+.db-enquiry-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.db-enquiries__heading .fc-note { margin: 4px 0 0; }
+
+.db-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.db-kpi {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  border: 1px solid var(--fc-line);
+  border-radius: 14px;
+  background: var(--fc-surface);
+}
+
+.db-kpi span { color: var(--fc-muted); font-size: 14px; }
+.db-kpi strong { color: var(--fc-ink); font-family: var(--fc-display); font-size: 26px; font-weight: 600; }
+
+.db-attention {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px;
+  border: 1px solid var(--fc-orange-line);
+  border-radius: 14px;
+  color: var(--fc-orange-ink);
+  background: var(--fc-orange-tint);
+}
+
+.db-attention strong { font-family: var(--fc-display); font-size: 19px; }
+.db-attention p { margin: 7px 0 0; line-height: 1.5; }
+.db-attention small { display: block; margin-top: 4px; }
+
+.db-enquiry-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--fc-line);
+  border-radius: 14px;
+  background: var(--fc-surface);
+}
+
+.db-enquiry-card h3 { margin: 0; font-family: var(--fc-display); font-size: 18px; }
+.db-enquiry-card__top p,
+.db-enquiry-card__step { margin: 4px 0 0; color: var(--fc-muted); font-size: 14px; }
+.db-status { flex: none; padding: 5px 11px; border-radius: 999px; color: var(--fc-blue-deep); background: var(--fc-blue-soft); font-size: 13px; font-weight: 600; }
+.db-status.is-draft { color: var(--fc-amber-ink); background: var(--fc-amber-soft); }
+.db-enquiry-card__actions { align-self: flex-start; margin-top: 0; }
+
+.db-stage-track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.db-stage-track > div { min-width: 0; }
+.db-stage-track span { display: block; height: 6px; border-radius: 99px; background: var(--fc-line); }
+.db-stage-track .is-done span { background: var(--fc-green); }
+.db-stage-track .is-current span { background: var(--fc-blue); }
+.db-stage-track small { display: block; margin-top: 6px; color: var(--fc-muted); font-size: 12px; }
+.db-stage-track .is-current small { color: var(--fc-blue-deep); font-weight: 600; }
+
 /* ---------- Products ---------- */
 
 .db-products {
@@ -1288,6 +1376,9 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 600px) {
+  .db-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .db-kpi { padding: 14px; }
+  .db-kpi strong { font-size: 22px; }
   .db-side__logo,
   .db-nav__item span,
   .db-hide-xs,
@@ -1308,6 +1399,12 @@ onBeforeUnmount(() => {
   .db-skeleton__row {
     grid-template-columns: 1fr;
   }
+
+  .db-attention,
+  .db-enquiries__heading,
+  .db-enquiry-card__top { align-items: stretch; flex-direction: column; }
+
+  .db-stage-track small { font-size: 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

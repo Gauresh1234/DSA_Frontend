@@ -11,7 +11,7 @@ import {
 
 import AuthShell from '@/components/AuthShell.vue'
 import OtpInput from '@/components/auth/OtpInput.vue'
-import { verifyRegistrationOtp } from '@/services/api'
+import { resendRegistrationOtp, verifyRegistrationOtp } from '@/services/api'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,6 +24,9 @@ const otpField = ref(null)
 const loading = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
+const resendMessage = ref('')
+const resendLoading = ref(false)
+const registrationEmail = ref(sessionStorage.getItem('finconnect-registration-email') || '')
 const shaking = ref(false)
 
 let redirectTimer = null
@@ -95,6 +98,24 @@ async function handleVerification() {
   }
 }
 
+async function handleResend() {
+  if (resendLoading.value || !validCustomerId.value) return
+  errorMessage.value = ''
+  resendMessage.value = ''
+  resendLoading.value = true
+  try {
+    const response = await resendRegistrationOtp({
+      customerId,
+      email: registrationEmail.value.trim(),
+    })
+    resendMessage.value = response.message || 'A new code was sent to your email.'
+  } catch (error) {
+    errorMessage.value = error.response?.data?.message || 'Unable to resend the verification email.'
+  } finally {
+    resendLoading.value = false
+  }
+}
+
 // Typing a new code clears the previous error.
 watch(otp, value => {
   if (value) errorMessage.value = ''
@@ -112,7 +133,7 @@ onBeforeUnmount(() => clearTimeout(redirectTimer))
 <template>
   <AuthShell
     title="Almost done. Verify your email."
-    description="Enter the code we emailed you to activate your account."
+    description="Enter the latest code for your registration email, or resend it if it has not arrived."
     card-width="520px"
   >
     <template #actions>
@@ -147,7 +168,7 @@ onBeforeUnmount(() => clearTimeout(redirectTimer))
       <div>
         <h1 class="fc-h1">Verify your email</h1>
         <p class="fc-sub">
-          We sent a six-digit code to the email address you registered with. Check your spam folder if you can't find it.
+          Enter the latest six-digit code for your registration email. Check spam too; if no code arrived, choose Resend code below.
         </p>
       </div>
 
@@ -169,12 +190,21 @@ onBeforeUnmount(() => clearTimeout(redirectTimer))
           <p>{{ errorMessage }}</p>
         </div>
 
+        <div v-if="resendMessage" class="fc-alert fc-alert--success" role="status">
+          <CircleCheck :size="18" aria-hidden="true" /><p>{{ resendMessage }}</p>
+        </div>
+
         <div v-if="successMessage" class="fc-alert fc-alert--success" role="status">
           <CircleCheck :size="18" aria-hidden="true" />
           <div>
             <p class="fc-alert__title">{{ successMessage }}</p>
             <p>Opening the login page&hellip;</p>
           </div>
+        </div>
+
+        <div class="fc-field">
+          <label for="registration-email" class="fc-label">Registration email</label>
+          <input id="registration-email" v-model="registrationEmail" class="fc-input" type="email" autocomplete="email" required :disabled="loading || resendLoading || Boolean(successMessage)">
         </div>
 
         <div class="fc-field">
@@ -192,6 +222,10 @@ onBeforeUnmount(() => clearTimeout(redirectTimer))
 
         <div class="fc-form-foot">
           <RouterLink to="/register" class="fc-link">Start a new registration</RouterLink>
+          <button type="button" class="fc-btn fc-btn--secondary" :disabled="loading || resendLoading || Boolean(successMessage)" @click="handleResend">
+            <template v-if="resendLoading">Sending&hellip;</template>
+            <template v-else>Resend code</template>
+          </button>
           <button
             type="submit"
             class="fc-btn"

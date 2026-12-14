@@ -1,14 +1,28 @@
 const nodemailer = require('nodemailer');
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT),
-  secure: process.env.SMTP_SECURE === 'true',
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASSWORD,
-  },
-});
+function createTransporter() {
+  const required = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM'];
+  const missing = required.filter(key => !process.env[key]);
+  if (missing.length) {
+    const error = new Error(`Email delivery is not configured. Missing: ${missing.join(', ')}`);
+    error.code = 'SMTP_CONFIG_MISSING';
+    throw error;
+  }
+
+  const port = Number(process.env.SMTP_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    const error = new Error('SMTP_PORT must be a valid port number.');
+    error.code = 'SMTP_CONFIG_INVALID';
+    throw error;
+  }
+
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port,
+    secure: process.env.SMTP_SECURE === 'true',
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+  });
+}
 
 const emailTemplates = {
   registration: {
@@ -28,6 +42,7 @@ const emailTemplates = {
     heading: 'FinConnect Email Change Verification',
     description: 'Your email change verification OTP is:',
   },
+
 };
 
 async function sendOtpEmail(email, otp, purpose = 'registration') {
@@ -41,7 +56,8 @@ async function sendOtpEmail(email, otp, purpose = 'registration') {
     throw new Error('Invalid OTP format.');
   }
 
-  await transporter.sendMail({
+  const transporter = createTransporter();
+  const delivery = await transporter.sendMail({
     from: process.env.SMTP_FROM,
     to: email,
     subject: template.subject,
@@ -83,6 +99,17 @@ If you did not request this verification, please ignore this email.
       </div>
     `,
   });
+
+  const accepted = Array.isArray(delivery.accepted)
+    ? delivery.accepted.map(address => String(address).toLowerCase())
+    : [];
+  if (!accepted.includes(email.trim().toLowerCase())) {
+    const error = new Error('SMTP server did not accept the verification email recipient.');
+    error.code = 'SMTP_RECIPIENT_REJECTED';
+    throw error;
+  }
+
+  return { accepted: true, messageId: delivery.messageId };
 }
 
 module.exports = {

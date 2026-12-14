@@ -14,6 +14,7 @@ const securityQuestionRoutes = require('./routes/securityQuestionRoutes');
 const registrationRoutes = require('./routes/registrationRoutes');
 const otpRoutes = require('./routes/otpRoutes');
 const authRoutes = require('./routes/authRoutes');
+const enquiryRoutes = require('./routes/enquiryRoutes');
 
 const app = express();
 
@@ -21,13 +22,28 @@ const app = express();
 app.use(helmet());
 
 // CORS configuration
+const defaultFrontendOrigins = [
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:5174',
+];
+const allowedFrontendOrigins = new Set(
+  (process.env.CORS_ORIGINS || defaultFrontendOrigins.join(','))
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean)
+);
 app.use(cors({
-  origin: 'http://localhost:5173',
+  origin(origin, callback) {
+    if (!origin || allowedFrontendOrigins.has(origin)) return callback(null, true);
+    return callback(new Error(`CORS origin is not allowed: ${origin}`));
+  },
   credentials: true,
 }));
 
 // Request parsing
-app.use(express.json({ limit: '10kb' }));
+app.use(express.json({ limit: '8mb' }));
 app.use(express.urlencoded({
   extended: false,
   limit: '10kb',
@@ -49,17 +65,16 @@ const sessionStore = new SequelizeStore({
 app.use(session({
   name: 'finconnect.sid',
   secret: process.env.SESSION_SECRET,
-  store: sessionStore,
   resave: false,
   saveUninitialized: false,
+  store: sessionStore,
   cookie: {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     maxAge: 24 * 60 * 60 * 1000,
-    path: '/',
   },
-}));
+}))
 
 // Rate limiting
 const apiLimiter = rateLimit({
@@ -118,6 +133,9 @@ app.use('/api/auth/login', loginLimiter);
 
 // Authentication routes
 app.use('/api/auth', authRoutes);
+
+// Customer loan enquiries
+app.use('/api/enquiries', enquiryRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

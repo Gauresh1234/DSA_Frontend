@@ -31,6 +31,14 @@ export async function verifyRegistrationOtp(data) {
   return response.data
 }
 
+export async function resendRegistrationOtp(data) {
+  const csrfToken = await getCsrfToken()
+  const response = await api.post('/otp/resend-registration', data, {
+    headers: { 'X-CSRF-Token': csrfToken },
+  })
+  return response.data
+}
+
 export async function loginCustomer(data) {
   const csrfToken = await getCsrfToken()
 
@@ -99,6 +107,58 @@ export async function logoutCustomer() {
   })
 
   return response.data
+}
+
+export async function getEnquiries() {
+  const response = await api.get('/enquiries')
+  return response.data.enquiries
+}
+
+export async function getEnquiry(id) {
+  const response = await api.get(`/enquiries/${encodeURIComponent(id)}`)
+  return response.data.enquiry
+}
+
+export async function createEnquiry(data) {
+  const csrfToken = await getCsrfToken()
+  const response = await api.post('/enquiries', data, { headers: { 'X-CSRF-Token': csrfToken } })
+  return response.data.enquiry
+}
+
+export async function saveEnquiry(id, data) {
+  const csrfToken = await getCsrfToken()
+  const response = await api.patch(`/enquiries/${encodeURIComponent(id)}`, data, { headers: { 'X-CSRF-Token': csrfToken } })
+  return response.data.enquiry
+}
+
+export async function submitEnquiry(id) {
+  const csrfToken = await getCsrfToken()
+  const response = await api.post(`/enquiries/${encodeURIComponent(id)}/submit`, {}, { headers: { 'X-CSRF-Token': csrfToken } })
+  return response.data.enquiry
+}
+
+export async function sendEnquiryMobileOtp(id) {
+  const csrfToken = await getCsrfToken()
+  const response = await api.post(`/enquiries/${encodeURIComponent(id)}/send-otp`, {}, { headers: { 'X-CSRF-Token': csrfToken } })
+  return response.data
+}
+
+export async function verifyEnquiryMobileOtp(id, otp) {
+  const csrfToken = await getCsrfToken()
+  const response = await api.post(`/enquiries/${encodeURIComponent(id)}/verify-otp`, { otp }, { headers: { 'X-CSRF-Token': csrfToken } })
+  return response.data
+}
+
+export async function resendEnquiryMobileOtp(id) {
+  const csrfToken = await getCsrfToken()
+  const response = await api.post(`/enquiries/${encodeURIComponent(id)}/resend-otp`, {}, { headers: { 'X-CSRF-Token': csrfToken } })
+  return response.data
+}
+
+export async function addEnquiryReply(id, message) {
+  const csrfToken = await getCsrfToken()
+  const response = await api.post(`/enquiries/${encodeURIComponent(id)}/replies`, { message }, { headers: { 'X-CSRF-Token': csrfToken } })
+  return response.data.enquiry
 }
 
 export async function getCaptcha() {

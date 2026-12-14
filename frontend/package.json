@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:frappe": "vite build --base=/dashboards/",
     "preview": "vite preview"
   },
   "dependencies": {
