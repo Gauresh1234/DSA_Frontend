@@ -216,11 +216,6 @@ onMounted(() => {
     description="Log in to see your account, estimate EMIs for any loan type and keep your details up to date."
     card-width="460px"
   >
-    <template #actions>
-      <span class="fc-header__who">New to FinConnect?</span>
-      <RouterLink to="/register" class="fc-btn fc-btn--secondary">Create an account</RouterLink>
-    </template>
-
     <div class="fc-stack" :class="{ 'fc-shake': shaking }" @animationend.self="shaking = false">
       <div>
         <h1 class="fc-h1">Log in to FinConnect</h1>
