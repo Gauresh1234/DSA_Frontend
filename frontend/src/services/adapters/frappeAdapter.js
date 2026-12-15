@@ -98,14 +98,16 @@ export function createFrappeAdapter({
     })
 
     let payload = {}
+    let invalidJson = false
     try {
       payload = await response.json()
     } catch {
       payload = {}
+      invalidJson = true
     }
 
     if (!response.ok) {
-      if (response.status === 401) {
+      if (response.status === 401 || response.status === 403) {
         clearCustomerSessionCache()
       }
       const message =
@@ -113,6 +115,10 @@ export function createFrappeAdapter({
         payload?._server_messages ||
         (response.status === 401 ? 'Invalid credentials or session expired.' : `Frappe returned ${response.status}.`)
       throw buildHttpError(response.status, String(message), payload)
+    }
+
+    if (invalidJson) {
+      throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.')
     }
 
     return payload
@@ -126,11 +132,15 @@ export function createFrappeAdapter({
       body: { usr: identifier, pwd: password },
     })
 
+    if (typeof payload?.message !== 'string' || !payload.message.trim()) {
+      throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.', payload)
+    }
+
     clearCustomerSessionCache()
     const customer = buildCustomerFromUser(identifier, payload?.full_name)
     return {
       success: true,
-      message: payload?.message || 'Logged In',
+      message: payload.message,
       customer,
     }
   }
@@ -157,7 +167,8 @@ export function createFrappeAdapter({
     if (!customerSessionPromise) {
       customerSessionPromise = frappeFetch('/api/method/frappe.auth.get_logged_user')
         .then((payload) => {
-          const user = typeof payload?.message === 'string' ? payload.message : payload
+          const rawUser = payload && typeof payload === 'object' ? payload.message : null
+          const user = typeof rawUser === 'string' ? rawUser.trim() : ''
           if (!user || user === 'Guest') {
             cachedCustomerResponse = null
             return { success: false, customer: null }

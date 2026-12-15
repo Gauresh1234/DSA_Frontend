@@ -171,3 +171,81 @@ test('frappeAdapter throws BackendNotAvailableError naming the missing backend m
     assert.equal(getApiErrorMessage(caught, 'Fallback'), caught.message)
   }
 })
+
+test('frappeAdapter does not fail open on HTML 200, empty JSON {}, Guest, non-string payloads, or 403', async () => {
+  const htmlHeaders = { 'Content-Type': 'text/html' }
+  const jsonHeaders = { 'Content-Type': 'application/json' }
+
+  // HTML 200 on getCurrentCustomer throws 502 unexpected response and never caches
+  const htmlMeAdapter = createFrappeAdapter({
+    siteUrl: 'https://dsa.example.com',
+    fetchImpl: async () => new Response('<!doctype html><html><body>Vite</body></html>', { status: 200, headers: htmlHeaders }),
+  })
+  await assert.rejects(
+    () => htmlMeAdapter.getCurrentCustomer(),
+    err => err.response?.status === 502 && err.message === 'Unexpected response from the server. Check the Frappe site URL.'
+  )
+
+  // HTML 200 on loginCustomer throws 502 unexpected response
+  await assert.rejects(
+    () => htmlMeAdapter.loginCustomer({ identifier: 'agent@example.com', password: 'secret' }),
+    err => err.response?.status === 502 && err.message === 'Unexpected response from the server. Check the Frappe site URL.'
+  )
+
+  // Empty JSON {} on getCurrentCustomer returns unauthenticated and never caches
+  let emptyMeCalls = 0
+  const emptyJsonAdapter = createFrappeAdapter({
+    siteUrl: 'https://dsa.example.com',
+    fetchImpl: async () => {
+      emptyMeCalls += 1
+      return new Response(JSON.stringify({}), { status: 200, headers: jsonHeaders })
+    },
+  })
+  assert.deepEqual(await emptyJsonAdapter.getCurrentCustomer(), { success: false, customer: null })
+  assert.deepEqual(await emptyJsonAdapter.getCurrentCustomer(), { success: false, customer: null })
+  assert.equal(emptyMeCalls, 2)
+
+  // Empty JSON {} on loginCustomer throws 502 unexpected response
+  await assert.rejects(
+    () => emptyJsonAdapter.loginCustomer({ identifier: 'agent@example.com', password: 'secret' }),
+    err => err.response?.status === 502 && err.message === 'Unexpected response from the server. Check the Frappe site URL.'
+  )
+
+  // Non-string message on getCurrentCustomer returns unauthenticated and is not cached
+  const objectMsgAdapter = createFrappeAdapter({
+    siteUrl: 'https://dsa.example.com',
+    fetchImpl: async () => new Response(JSON.stringify({ message: { nested: true } }), { status: 200, headers: jsonHeaders }),
+  })
+  assert.deepEqual(await objectMsgAdapter.getCurrentCustomer(), { success: false, customer: null })
+
+  // {"message":"Guest"} returns unauthenticated
+  const guestAdapter = createFrappeAdapter({
+    siteUrl: 'https://dsa.example.com',
+    fetchImpl: async () => new Response(JSON.stringify({ message: 'Guest' }), { status: 200, headers: jsonHeaders }),
+  })
+  assert.deepEqual(await guestAdapter.getCurrentCustomer(), { success: false, customer: null })
+
+  // 403 rejects with response.status 403 and does not leave a cached user
+  const forbiddenAdapter = createFrappeAdapter({
+    siteUrl: 'https://dsa.example.com',
+    fetchImpl: async () => new Response(JSON.stringify({ message: 'Not permitted' }), { status: 403, headers: jsonHeaders }),
+  })
+  await assert.rejects(() => forbiddenAdapter.getCurrentCustomer(), err => err.response?.status === 403)
+
+  // Only a real user string {"message":"agent@example.com"} and string login succeed
+  const realAdapter = createFrappeAdapter({
+    siteUrl: 'https://dsa.example.com',
+    fetchImpl: async (url) => {
+      const pathName = new URL(url).pathname
+      if (pathName === '/api/method/login') {
+        return new Response(JSON.stringify({ message: 'Logged In', full_name: 'Agent One' }), { status: 200, headers: jsonHeaders })
+      }
+      return new Response(JSON.stringify({ message: 'agent@example.com' }), { status: 200, headers: jsonHeaders })
+    },
+  })
+  const loginRes = await realAdapter.loginCustomer({ identifier: 'agent@example.com', password: 'secret' })
+  assert.equal(loginRes.success, true)
+  const meRes = await realAdapter.getCurrentCustomer()
+  assert.equal(meRes.success, true)
+  assert.equal(meRes.customer.id, 'agent@example.com')
+})
