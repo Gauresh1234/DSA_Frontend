@@ -4,8 +4,28 @@ export const TOO_MANY_REQUESTS_MESSAGE = 'Too many requests, please wait a few m
 
 const SAFE_METHODS = new Set(['get', 'head', 'options'])
 
+const DEV_API_BASE_URL = 'http://localhost:5000/api'
+
+export function resolveApiBaseUrl(env = import.meta?.env) {
+  const configured = typeof env?.VITE_API_BASE_URL === 'string'
+    ? env.VITE_API_BASE_URL.trim().replace(/\/+$/, '')
+    : ''
+  if (configured) return configured
+  if (env?.DEV) return DEV_API_BASE_URL
+  if (!env) return DEV_API_BASE_URL
+  throw new Error('VITE_API_BASE_URL is not configured. Set VITE_API_BASE_URL before building for production.')
+}
+
+function tryInitialBaseUrl() {
+  try {
+    return resolveApiBaseUrl()
+  } catch {
+    return ''
+  }
+}
+
 const api = axios.create({
-  baseURL: 'http://localhost:5000/api',
+  baseURL: tryInitialBaseUrl(),
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
@@ -53,6 +73,11 @@ export async function getCsrfToken({ forceRefresh = false } = {}) {
 }
 
 api.interceptors.request.use(async (config) => {
+  if (!config.baseURL && !api.defaults.baseURL) {
+    const err = new Error('VITE_API_BASE_URL is not configured. Set VITE_API_BASE_URL before building for production.')
+    err.code = 'MISSING_API_BASE_URL'
+    throw err
+  }
   const method = String(config.method || 'get').toLowerCase()
   if (SAFE_METHODS.has(method) || config._skipCsrf) {
     return config
@@ -97,6 +122,7 @@ api.interceptors.response.use(
 )
 
 export function getApiErrorMessage(error, fallback) {
+  if (error?.code === 'MISSING_API_BASE_URL') return error.message
   if (!error?.response) return fallback
   if (error.response.status === 429) {
     return error.response.data?.message || TOO_MANY_REQUESTS_MESSAGE

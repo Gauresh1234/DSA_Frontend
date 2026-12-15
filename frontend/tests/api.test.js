@@ -14,12 +14,28 @@ const {
   loginCustomer,
   logoutCustomer,
   resetPassword,
+  resolveApiBaseUrl,
   saveEnquiry,
   sendEnquiryMobileOtp,
   submitEnquiry,
   verifyEnquiryMobileOtp,
   verifyPasswordResetOtp,
 } = await import('../src/services/api.js')
+
+test('resolveApiBaseUrl uses VITE_API_BASE_URL, falls back to localhost only in DEV, and fails clearly in production', () => {
+  assert.equal(
+    resolveApiBaseUrl({ DEV: false, VITE_API_BASE_URL: 'https://api.example.com/api/' }),
+    'https://api.example.com/api'
+  )
+  assert.equal(
+    resolveApiBaseUrl({ DEV: true, VITE_API_BASE_URL: '' }),
+    'http://localhost:5000/api'
+  )
+  assert.throws(
+    () => resolveApiBaseUrl({ DEV: false, VITE_API_BASE_URL: '' }),
+    /VITE_API_BASE_URL/
+  )
+})
 
 test('api.js caches CSRF token across writes, clears on session changes, retries 403 once, and normalizes 429', async (t) => {
   let csrfCounter = 0
