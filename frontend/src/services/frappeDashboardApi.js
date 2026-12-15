@@ -1,3 +1,5 @@
+import { FRAPPE_DOCTYPES, FRAPPE_FIELDS } from '../config/frappeSchema.js'
+
 const documentCache = new Map()
 
 export class FrappeRequestError extends Error {
@@ -72,8 +74,12 @@ export async function getPersonaContext(config) {
 }
 
 export async function getFrappeDashboards(config) {
-  const fields = encodeURIComponent(JSON.stringify(['name', 'module', 'is_default']))
-  const response = await frappeRequest(`/api/resource/Dashboard?fields=${fields}&limit_page_length=100`, config)
+  const fields = encodeURIComponent(JSON.stringify([
+    FRAPPE_FIELDS.name,
+    FRAPPE_FIELDS.module,
+    FRAPPE_FIELDS.isDefault,
+  ]))
+  const response = await frappeRequest(`/api/resource/${encodeURIComponent(FRAPPE_DOCTYPES.dashboard)}?fields=${fields}&limit_page_length=100`, config)
   return Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : []
 }
 
@@ -87,9 +93,9 @@ function cachedDoc(doctype, name, config) {
   return documentCache.get(key)
 }
 
-export function getDashboardDoc(name, config) { return cachedDoc('Dashboard', name, config) }
-export function getNumberCardDoc(name, config) { return cachedDoc('Number Card', name, config) }
-export function getDashboardChartDoc(name, config) { return cachedDoc('Dashboard Chart', name, config) }
+export function getDashboardDoc(name, config) { return cachedDoc(FRAPPE_DOCTYPES.dashboard, name, config) }
+export function getNumberCardDoc(name, config) { return cachedDoc(FRAPPE_DOCTYPES.numberCard, name, config) }
+export function getDashboardChartDoc(name, config) { return cachedDoc(FRAPPE_DOCTYPES.dashboardChart, name, config) }
 
 export async function getNumberCardValue(doc, filters, config) {
   const result = await frappeRequest('/api/method/frappe.desk.doctype.number_card.number_card.get_result', {
@@ -110,12 +116,12 @@ export async function getDashboardChartData(chartName, filters, time, config) {
     ...config,
     method: 'POST',
     body: {
-      chart_name: chartName,
+      [FRAPPE_FIELDS.chartName]: chartName,
       filters,
-      timespan: time.timespan,
-      time_interval: time.interval,
-      from_date: time.fromDate,
-      to_date: time.toDate,
+      [FRAPPE_FIELDS.timespan]: time.timespan,
+      [FRAPPE_FIELDS.timeInterval]: time.interval,
+      [FRAPPE_FIELDS.fromDateSnake]: time.fromDate,
+      [FRAPPE_FIELDS.toDateSnake]: time.toDate,
       refresh: 1,
     },
   })

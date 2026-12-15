@@ -1,5 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  createInitialDashboardFilters,
+  FRAPPE_DOCTYPES,
+  FRAPPE_FIELDS,
+  FRAPPE_ROLES,
+} from '@/config/frappeSchema'
 import { buildDemoDashboard, dashboardByName, dashboards, personaForRoles, personas } from '@/data/dsaDashboards'
 import FinConnectLogo from '@/components/auth/FinConnectLogo.vue'
 import {
@@ -42,14 +48,11 @@ const drilldownMessage = ref('')
 const dashboardSearch = ref('')
 const reloadTimer = ref(null)
 const visibleRefreshTimer = ref(null)
-const currentFilters = ref({
-  timespan: 'Last Quarter', interval: 'Monthly', company: '', Product: '', Branch: '', Lender: '',
-  Team: '', Advisor: '', 'Document type': '', Partner: '', 'Partner type': '', City: '', 'Invoice status': '',
-})
+const currentFilters = ref(createInitialDashboardFilters())
 
 const activeDashboard = computed(() => dashboardByName(unauthorizedDashboard.value || currentDashboardName.value))
 const currentDashboardName = ref('Business Overview')
-const isSystemManager = computed(() => activeUser.value.roles.includes('System Manager') || activePersona.value?.role === 'System Manager')
+const isSystemManager = computed(() => activeUser.value.roles.includes(FRAPPE_ROLES.systemManager) || activePersona.value?.role === FRAPPE_ROLES.systemManager)
 const allowedDashboardList = computed(() => {
   if (!activePersona.value) return []
   const names = activePersona.value.allowed || []
@@ -60,7 +63,7 @@ const allowedDashboardList = computed(() => {
   return visible
 })
 const shownDashboards = computed(() => allowedDashboardList.value.filter(item => item.name.toLowerCase().includes(dashboardSearch.value.trim().toLowerCase())))
-const dashboardFilterNames = computed(() => ['Timespan', 'Interval', 'Company', ...(activeDashboard.value?.filters || [])])
+const dashboardFilterNames = computed(() => ['Timespan', 'Interval', FRAPPE_FIELDS.companyFilter, ...(activeDashboard.value?.filters || [])])
 const syncedLabel = computed(() => syncedAt.value ? `Synced ${new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit' }).format(syncedAt.value)}` : 'Not synced yet')
 const currentSiteLabel = computed(() => siteUrl.value || window.location.origin)
 const currentYear = new Date().getFullYear()
@@ -68,17 +71,17 @@ const chartColors = ['#1D4ED8', '#93B4F5', '#16A34A', '#F59E0B', '#94A3B8']
 const optionMap = {
   Timespan: ['Last Month', 'Last Quarter', 'Last 6 Months', 'Last Year', 'Custom range'],
   Interval: ['Weekly', 'Monthly', 'Quarterly'],
-  Company: ['All companies', 'FinConnect Lending', 'FinConnect West', 'FinConnect South'],
-  Product: ['All products', 'Home loan', 'Personal loan', 'Loan against property', 'Business loan', 'Vehicle loan'],
-  Branch: ['All branches', 'Mumbai', 'Pune', 'Bengaluru', 'Delhi'],
-  Lender: ['All lenders', 'Lender A', 'Lender B', 'Lender C', 'Lender D'],
-  Team: ['My team', 'North team', 'West team', 'South team'],
-  Advisor: ['All advisors', 'Neha Kulkarni', 'Aarav Shah', 'Riya Nair', 'Kabir Joshi'],
-  'Document type': ['All documents', 'Identity', 'Income proof', 'Property', 'Bank statement'],
-  Partner: ['All partners', 'Sea View Residency', 'Prime CA Group', 'Homewise Connectors'],
-  'Partner type': ['All types', 'Builder', 'CA', 'Connector', 'Corporate'],
-  City: ['All cities', 'Mumbai', 'Pune', 'Bengaluru', 'Delhi'],
-  'Invoice status': ['All statuses', 'Pending', 'Approved', 'Paid', 'Overdue'],
+  [FRAPPE_FIELDS.companyFilter]: ['All companies', 'FinConnect Lending', 'FinConnect West', 'FinConnect South'],
+  [FRAPPE_FIELDS.product]: ['All products', 'Home loan', 'Personal loan', 'Loan against property', 'Business loan', 'Vehicle loan'],
+  [FRAPPE_FIELDS.branch]: ['All branches', 'Mumbai', 'Pune', 'Bengaluru', 'Delhi'],
+  [FRAPPE_FIELDS.lender]: ['All lenders', 'Lender A', 'Lender B', 'Lender C', 'Lender D'],
+  [FRAPPE_FIELDS.team]: ['My team', 'North team', 'West team', 'South team'],
+  [FRAPPE_FIELDS.advisor]: ['All advisors', 'Neha Kulkarni', 'Aarav Shah', 'Riya Nair', 'Kabir Joshi'],
+  [FRAPPE_FIELDS.documentTypeFilter]: ['All documents', 'Identity', 'Income proof', 'Property', 'Bank statement'],
+  [FRAPPE_FIELDS.partner]: ['All partners', 'Sea View Residency', 'Prime CA Group', 'Homewise Connectors'],
+  [FRAPPE_FIELDS.partnerType]: ['All types', 'Builder', 'CA', 'Connector', 'Corporate'],
+  [FRAPPE_FIELDS.city]: ['All cities', 'Mumbai', 'Pune', 'Bengaluru', 'Delhi'],
+  [FRAPPE_FIELDS.invoiceStatus]: ['All statuses', 'Pending', 'Approved', 'Paid', 'Overdue'],
 }
 
 function config() {
@@ -95,7 +98,7 @@ function viewStorageKey() { return `dsa-dashboard-views:${personaKey()}` }
 function lastDashboardKey() { return `dsa-dashboard-last:${personaKey()}` }
 
 function allowedForPersona(persona, dashboardName) {
-  return Boolean(persona && (persona.role === 'System Manager' || persona.allowed?.includes(dashboardName)))
+  return Boolean(persona && (persona.role === FRAPPE_ROLES.systemManager || persona.allowed?.includes(dashboardName)))
 }
 
 function applyPersonaDefaults(persona) {
@@ -152,7 +155,7 @@ function readFrappeContext(context, roles) {
       }
     }).sort((a, b) => a.priority - b.priority)
   }
-  if (userRoles.includes('System Manager') && !matched.some(item => item.role === 'System Manager')) matched.unshift(personas[0])
+  if (userRoles.includes(FRAPPE_ROLES.systemManager) && !matched.some(item => item.role === FRAPPE_ROLES.systemManager)) matched.unshift(personas[0])
   availablePersonas.value = matched
   const previous = safeRead(`dsa-active-persona:${activeUser.value.id}`, '')
   const requested = context?.active_persona || context?.activePersona || previous
@@ -263,11 +266,11 @@ async function loadDashboard() {
         const value = await getNumberCardValue(doc, apiFilters(), config())
         let change = null
         try { change = await getNumberCardDifference(doc, apiFilters(), value, config()) } catch { /* change is optional */ }
-        const localMeta = localConfig.cards.find(item => item.title === doc.label || item.title === doc.name)
-        const description = String(doc.description || '')
-        return { ...localMeta, key: `${name}-${index}`, name, title: doc.label || doc.name || name, value: parseCardValue(value), change: parseCardValue(change), format: localMeta?.format || inferFormat(doc), doctype: doc.document_type || localMeta?.doctype || 'Loan Enquiry', lowerIsBetter: localMeta?.lowerIsBetter || /lower[_ ]is[_ ]better/i.test(description), state: 'ready' }
+        const localMeta = localConfig.cards.find(item => item.title === doc[FRAPPE_FIELDS.label] || item.title === doc[FRAPPE_FIELDS.name])
+        const description = String(doc[FRAPPE_FIELDS.description] || '')
+        return { ...localMeta, key: `${name}-${index}`, name, title: doc[FRAPPE_FIELDS.label] || doc[FRAPPE_FIELDS.name] || name, value: parseCardValue(value), change: parseCardValue(change), format: localMeta?.format || inferFormat(doc), doctype: doc[FRAPPE_FIELDS.documentType] || localMeta?.doctype || FRAPPE_DOCTYPES.loanEnquiry, lowerIsBetter: localMeta?.lowerIsBetter || /lower[_ ]is[_ ]better/i.test(description), state: 'ready' }
       } catch (error) {
-        return { key: `${name}-${index}`, name, title: name, state: 'error', error: widgetError(error, 'Number Card', name) }
+        return { key: `${name}-${index}`, name, title: name, state: 'error', error: widgetError(error, FRAPPE_DOCTYPES.numberCard, name) }
       }
     }))
 
@@ -277,9 +280,9 @@ async function loadDashboard() {
         const doc = await getDashboardChartDoc(item.name, config())
         const result = await getDashboardChartData(item.name, apiFilters(), timeFilters, config())
         const normalized = normalizeChartData(result, doc)
-        return { key: `${item.name}-${index}`, name: item.name, title: doc.chart_name || doc.name || item.name, type: doc.chart_type || doc.type || 'Bar', width: item.width, ...normalized, state: normalized.datasets.length ? 'ready' : 'empty' }
+        return { key: `${item.name}-${index}`, name: item.name, title: doc[FRAPPE_FIELDS.chartName] || doc[FRAPPE_FIELDS.name] || item.name, type: doc[FRAPPE_FIELDS.chartType] || doc[FRAPPE_FIELDS.type] || 'Bar', width: item.width, ...normalized, state: normalized.datasets.length ? 'ready' : 'empty' }
       } catch (error) {
-        return { key: `${item.name}-${index}`, name: item.name, title: item.name, type: 'Bar', width: item.width, labels: [], datasets: [], state: 'error', error: widgetError(error, 'Dashboard Chart', item.name) }
+        return { key: `${item.name}-${index}`, name: item.name, title: item.name, type: 'Bar', width: item.width, labels: [], datasets: [], state: 'error', error: widgetError(error, FRAPPE_DOCTYPES.dashboardChart, item.name) }
       }
     }))
     syncedAt.value = new Date()
@@ -351,14 +354,14 @@ function isPositiveChange(widget) {
 }
 function changeLabel(widget) { const change = Number(widget.change) || 0; return `${change > 0 ? '+' : ''}${change}%` }
 function cardHref(widget) {
-  const doctype = widget.doctype || 'Loan Enquiry'
+  const doctype = widget.doctype || FRAPPE_DOCTYPES.loanEnquiry
   const slug = doctype.toLowerCase().replaceAll(' ', '-')
   const filters = { ...lockedFilters(), ...currentFilters.value }
   return `${(siteUrl.value || window.location.origin).replace(/\/$/, '')}/app/${slug}?${encodeURIComponent(JSON.stringify(filters))}`
 }
 function lockedFilters() {
-  if (activeDashboard.value?.slug === 'my-pipeline') return { owner: activeUser.value.id }
-  if (activeDashboard.value?.slug === 'my-referrals') return { partner: activeUser.value.id }
+  if (activeDashboard.value?.slug === 'my-pipeline') return { [FRAPPE_FIELDS.owner]: activeUser.value.id }
+  if (activeDashboard.value?.slug === 'my-referrals') return { [FRAPPE_FIELDS.partnerKey]: activeUser.value.id }
   const output = {}
   for (const item of activePersona.value?.locked_filters || []) {
     const value = currentFilters.value[item] ?? activePersona.value.default_filters?.[item]
@@ -375,13 +378,13 @@ function apiFilters() {
   return { ...currentFilters.value, ...resolved, ...lockedFilters() }
 }
 function openCard(widget) {
-  if (sampleMode.value) { drilldownMessage.value = `Sample data is illustrative. Connect to Frappe to open ${widget.doctype || 'Loan Enquiry'} records.`; return }
+  if (sampleMode.value) { drilldownMessage.value = `Sample data is illustrative. Connect to Frappe to open ${widget.doctype || FRAPPE_DOCTYPES.loanEnquiry} records.`; return }
   window.open(cardHref(widget), '_blank', 'noopener,noreferrer')
 }
 function openChartDrilldown(widget, label) {
   if (sampleMode.value) { drilldownMessage.value = `Sample data is illustrative. Connect to Frappe to open ${label} records.`; return }
-  const href = cardHref({ doctype: widget.doctype || 'Loan Enquiry' })
-  const filters = { ...lockedFilters(), ...(widget.filterField ? { [widget.filterField]: label } : { status: label }) }
+  const href = cardHref({ doctype: widget.doctype || FRAPPE_DOCTYPES.loanEnquiry })
+  const filters = { ...lockedFilters(), ...(widget.filterField ? { [widget.filterField]: label } : { [FRAPPE_FIELDS.status]: label }) }
   window.open(`${href.split('?')[0]}?${encodeURIComponent(JSON.stringify(filters))}`, '_blank', 'noopener,noreferrer')
 }
 
@@ -427,7 +430,7 @@ function switchPersona(name) {
   applyPersonaDefaults(next)
   restoreSavedViews()
   if (!sampleMode.value) {
-    frappeRequest('/api/method/frappe.defaults.set_user_default', { ...config(), method: 'POST', body: { key: 'dsa_active_persona', value: next.name } }).catch(() => {})
+    frappeRequest('/api/method/frappe.defaults.set_user_default', { ...config(), method: 'POST', body: { key: FRAPPE_FIELDS.activePersonaDefaultKey, value: next.name } }).catch(() => {})
   }
   loadDashboard()
 }
@@ -586,7 +589,7 @@ onBeforeUnmount(() => {
         <button class="dsa-mobile-menu" type="button" @click="mobileNavOpen = !mobileNavOpen">☰ <span>Dashboards</span></button>
         <div v-if="!activePersona && !sampleMode && connectionStatus === 'Connecting'" class="dsa-no-access" role="status"><span class="dsa-no-access-icon">◌</span><h1>Connecting to Frappe…</h1><p>Checking your analytics session and dashboard permissions.</p></div>
         <div v-else-if="!activePersona && !sampleMode && connectionError" class="dsa-no-access dsa-connection-error" role="alert"><span class="dsa-no-access-icon">!</span><h1>Could not reach the analytics server</h1><p>{{ connectionError }}</p><p v-if="connectionHelp" class="dsa-cors-note">On the Frappe site, add <code>allow_cors: ["https://your-frontend-domain"]</code> in site_config.json, then restart Frappe.</p><div class="dsa-error-actions"><button type="button" class="dsa-button" @click="bootstrapLive">Retry</button><button type="button" class="dsa-button dsa-button--quiet" @click="settingsOpen = true">Connection settings</button></div></div>
-        <div v-else-if="!activePersona && !sampleMode" class="dsa-no-access"><span class="dsa-no-access-icon">⌁</span><h1>Your account has no dashboard access yet.</h1><p>Ask your admin to assign a DSA role.</p><code>{{ activeUser.id }}</code><button type="button" class="dsa-button" @click="settingsOpen = true">Connection settings</button></div>
+        <div v-else-if="!activePersona && !sampleMode" class="dsa-no-access"><span class="dsa-no-access-icon">⌁</span><h1>Your account has no dashboard access yet.</h1><p>Your roles: {{ activeUser.roles?.length ? activeUser.roles.join(', ') : 'None' }}. Ask your admin to assign a dashboard role.</p><code>{{ activeUser.id }}</code><button type="button" class="dsa-button" @click="settingsOpen = true">Connection settings</button></div>
         <template v-else-if="unauthorizedDashboard">
           <section class="dsa-panel dsa-access-panel"><span class="dsa-access-icon">↗</span><h1>This dashboard isn't part of your view</h1><p>{{ unauthorizedDashboard }} is not available to the {{ activePersona?.name }} persona.</p><button type="button" class="dsa-button" @click="homeDashboard">Go to {{ activePersona?.home || 'your home dashboard' }}</button></section>
         </template>
@@ -598,7 +601,7 @@ onBeforeUnmount(() => {
             <div class="dsa-filter-title"><span class="dsa-filter-icon">☷</span><strong>Filters</strong><button v-if="activeSavedView" type="button" @click="activeSavedView = ''">{{ activeSavedView }} ×</button></div>
             <div class="dsa-filter-controls">
               <label v-for="filter in dashboardFilterNames" :key="filter" class="dsa-filter-field"><span>{{ filter }}</span><select v-if="filter !== 'Company' && filter !== 'Custom range'" v-model="currentFilters[filter === 'Timespan' ? 'timespan' : filter === 'Interval' ? 'interval' : filter]" :disabled="activePersona?.locked_filters?.includes(filter)" @change="onFilterChange"><option v-for="option in optionMap[filter] || ['All']" :key="option" :value="option.startsWith('All ') ? '' : option">{{ option }}</option></select><input v-else-if="filter === 'Company'" v-model="currentFilters.Company" :disabled="activePersona?.locked_filters?.includes(filter)" :placeholder="activeUser.company || 'All companies'" @change="onFilterChange"><template v-else><span class="sr-only">From date</span><input type="date" :value="currentFilters.fromDate || ''" @change="setDateRange"></template><b>⌄</b></label>
-              <button type="button" class="dsa-filter-clear" @click="currentFilters = { timespan: 'Last Quarter', interval: 'Monthly', company: '', Product: '', Branch: '', Lender: '', Team: '', Advisor: '', 'Document type': '', Partner: '', 'Partner type': '', City: '', 'Invoice status': '' }; applyPersonaDefaults(activePersona); onFilterChange()">Reset</button>
+              <button type="button" class="dsa-filter-clear" @click="currentFilters = createInitialDashboardFilters(); applyPersonaDefaults(activePersona); onFilterChange()">Reset</button>
             </div>
             <div v-if="currentFilters.timespan === 'Custom range'" class="dsa-custom-range"><label>From <input v-model="currentFilters.fromDate" type="date" @change="onFilterChange"></label><label>To <input v-model="currentFilters.toDate" type="date" @change="onFilterChange"></label></div>
             <div class="dsa-filter-footer"><span>Showing {{ currentFilters.timespan.toLowerCase() }} · {{ currentFilters.interval.toLowerCase() }} view</span><button type="button" class="dsa-link-button" @click="saveView">＋ Save view</button></div>

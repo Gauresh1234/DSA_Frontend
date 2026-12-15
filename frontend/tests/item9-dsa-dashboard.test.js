@@ -7,6 +7,13 @@ import { createSSRApp, defineComponent } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { compileTemplate, parse } from '@vue/compiler-sfc'
 
+import {
+  FRAPPE_DOCTYPES,
+  FRAPPE_FIELDS,
+  FRAPPE_PERSONAS,
+  FRAPPE_ROLES,
+  personaForRoles,
+} from '../src/config/frappeSchema.js'
 import { buildDemoDashboard, dashboards } from '../src/data/dsaDashboards.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -162,11 +169,12 @@ test('DSADashboardsView persists sample-mode preference, distinguishes unreachab
     ...baseState,
     connectionStatus: 'Connected',
     connectionError: '',
-    activeUser: { id: 'user@example.com', name: 'Test User', roles: [] },
+    activeUser: { id: 'user@example.com', name: 'Test User', roles: ['Sales User', 'Accounts User'] },
     activePersona: null,
     sampleMode: false,
   })
   assert.match(noAccessHtml, /Your account has no dashboard access yet\./)
+  assert.match(noAccessHtml, /Your roles:\s*Sales User, Accounts User\.\s*Ask your admin to assign a dashboard role\./)
 
   const demo = buildDemoDashboard(dashboards[0])
   const sampleHtml = await renderState({
@@ -181,4 +189,23 @@ test('DSADashboardsView persists sample-mode preference, distinguishes unreachab
   })
   assert.match(sampleHtml, /Sample data/)
   assert.match(sampleHtml, /1248/)
+})
+
+test('frappeSchema centralizes roles, DocTypes, fields, and personas with preserved values', async () => {
+  assert.equal(FRAPPE_ROLES.systemManager, 'System Manager')
+  assert.equal(FRAPPE_ROLES.advisor, 'DSA Advisor')
+  assert.equal(FRAPPE_DOCTYPES.loanEnquiry, 'Loan Enquiry')
+  assert.equal(FRAPPE_DOCTYPES.commissionInvoice, 'Commission Invoice')
+  assert.equal(FRAPPE_DOCTYPES.dashboard, 'Dashboard')
+  assert.equal(FRAPPE_FIELDS.activePersonaDefaultKey, 'dsa_active_persona')
+  assert.equal(FRAPPE_PERSONAS.length, 9)
+  assert.deepEqual(personaForRoles(['Sales User']), [])
+  assert.equal(personaForRoles(['System Manager'])[0].name, 'System admin')
+
+  const [dashDataSrc, frappeApiSrc] = await Promise.all([
+    fs.readFile(path.resolve(__dirname, '../src/data/dsaDashboards.js'), 'utf8'),
+    fs.readFile(path.resolve(__dirname, '../src/services/frappeDashboardApi.js'), 'utf8'),
+  ])
+  assert.match(dashDataSrc, /frappeSchema/)
+  assert.match(frappeApiSrc, /frappeSchema/)
 })
