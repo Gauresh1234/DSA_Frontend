@@ -1,8 +1,8 @@
 <script setup>
-import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { computed, reactive, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PortalLayout from '@/components/PortalLayout.vue'
-import { createEnquiry, getEnquiry, resendEnquiryMobileOtp, saveEnquiry, sendEnquiryMobileOtp, submitEnquiry, verifyEnquiryMobileOtp } from '@/services/api'
+import { createEnquiry, getApiErrorMessage, getEnquiry, resendEnquiryMobileOtp, saveEnquiry, sendEnquiryMobileOtp, submitEnquiry, verifyEnquiryMobileOtp } from '@/services/api'
 import { logoutCustomerSession, readMinimalEnquiryDraft, saveMinimalEnquiryDraft } from '@/services/session'
 
 const route = useRoute()
@@ -24,9 +24,11 @@ const submitComplete = ref(false)
 const uploadedFiles = ref([])
 const otpCode = ref('')
 const otpSent = ref(false)
+const SAVE_DEBOUNCE_MS = 2000
 let saveTimer = null
 let isUnmounted = false
 let isLoggingOut = false
+let hydrating = false
 let persistQueue = Promise.resolve()
 const products = [
   { name: 'Home loan', detail: 'Buy, build or extend a home' },
@@ -137,16 +139,69 @@ function cancelPendingSave() {
   saveTimer = null
 }
 
-function persistEnquiry() {
+function serializeFormSnapshot() {
+  return JSON.stringify({ ...form })
+}
+
+function serializeDocumentsSnapshot() {
+  return JSON.stringify(
+    uploadedFiles.value.map(file => ({
+      name: file.name,
+      type: file.type,
+      size: file.size,
+      dataUrl: file.dataUrl,
+    }))
+  )
+}
+
+let lastSavedFormSnapshot = serializeFormSnapshot()
+let lastSavedStep = 0
+let lastSavedDocumentsSnapshot = serializeDocumentsSnapshot()
+
+function markSnapshotSaved({
+  formSnapshot = serializeFormSnapshot(),
+  step = currentStep.value,
+  documentsSnapshot = serializeDocumentsSnapshot(),
+} = {}) {
+  lastSavedFormSnapshot = formSnapshot
+  lastSavedStep = step
+  lastSavedDocumentsSnapshot = documentsSnapshot
+}
+
+function hasUnsavedChanges() {
+  return (
+    serializeFormSnapshot() !== lastSavedFormSnapshot ||
+    currentStep.value !== lastSavedStep ||
+    serializeDocumentsSnapshot() !== lastSavedDocumentsSnapshot
+  )
+}
+
+function persistEnquiry({ createIfMissing = false } = {}) {
+  cancelPendingSave()
   persistQueue = persistQueue.catch(() => {}).then(async () => {
+    cancelPendingSave()
     if (isUnmounted || isLoggingOut) return null
+    if (enquiryId.value && !hasUnsavedChanges()) {
+      return { id: enquiryId.value }
+    }
+    if (!enquiryId.value && !createIfMissing && !hasUnsavedChanges()) {
+      return null
+    }
     saving.value = true
     saveError.value = ''
     saveMessage.value = 'Saving your enquiry…'
+    const formSnapshot = serializeFormSnapshot()
+    const stepSnapshot = currentStep.value
+    const docsSnapshot = serializeDocumentsSnapshot()
+    const includeDocuments = !enquiryId.value
+      ? uploadedFiles.value.length > 0
+      : docsSnapshot !== lastSavedDocumentsSnapshot
     const payload = {
-      formData: { ...form },
-      currentStep: currentStep.value,
-      documents: uploadedFiles.value,
+      formData: JSON.parse(formSnapshot),
+      currentStep: stepSnapshot,
+    }
+    if (includeDocuments) {
+      payload.documents = uploadedFiles.value
     }
     try {
       const saved = enquiryId.value
@@ -154,6 +209,11 @@ function persistEnquiry() {
         : await createEnquiry(payload)
       if (isUnmounted || isLoggingOut) return saved
       enquiryId.value = String(saved.id)
+      markSnapshotSaved({
+        formSnapshot,
+        step: stepSnapshot,
+        documentsSnapshot: includeDocuments ? docsSnapshot : lastSavedDocumentsSnapshot,
+      })
       saveMessage.value = 'Saved just now'
       if (String(route.query.id || '') !== enquiryId.value) {
         router.replace({ query: { ...route.query, id: enquiryId.value } })
@@ -161,7 +221,7 @@ function persistEnquiry() {
       saveMinimalEnquiryDraft({ id: enquiryId.value, currentStep: currentStep.value })
       return saved
     } catch (error) {
-      saveError.value = error.response?.data?.message || 'Could not save to FinConnect. Keep this page open and try saving again.'
+      saveError.value = getApiErrorMessage(error, 'Could not save to FinConnect. Keep this page open and try saving again.')
       saveMessage.value = 'Not saved to account'
       throw error
     } finally {
@@ -172,15 +232,18 @@ function persistEnquiry() {
 }
 
 function scheduleSave() {
-  if (isUnmounted || isLoggingOut) return
+  if (hydrating || isUnmounted || isLoggingOut || submitComplete.value) return
+  if (!hasUnsavedChanges()) {
+    cancelPendingSave()
+    return
+  }
   saveError.value = ''
   if (enquiryId.value) {
     saveMinimalEnquiryDraft({ id: enquiryId.value, currentStep: currentStep.value })
   }
   saveMessage.value = 'Unsaved changes'
-  saveMessage.value = 'Saving…'
   cancelPendingSave()
-  saveTimer = setTimeout(() => { persistEnquiry().catch(() => {}) }, 500)
+  saveTimer = setTimeout(() => { persistEnquiry().catch(() => {}) }, SAVE_DEBOUNCE_MS)
 }
 
 async function restoreDraft(saved = readMinimalEnquiryDraft()) {
@@ -189,6 +252,7 @@ async function restoreDraft(saved = readMinimalEnquiryDraft()) {
   if (targetId) {
     try {
       const record = await getEnquiry(targetId)
+      hydrating = true
       enquiryId.value = String(record.id)
       Object.assign(form, record.formData || {})
       uploadedFiles.value = record.documents || []
@@ -199,16 +263,28 @@ async function restoreDraft(saved = readMinimalEnquiryDraft()) {
       }
       submitComplete.value = record.status !== 'draft'
       otpSent.value = Boolean(record.verificationOtpSentAt)
+      markSnapshotSaved({
+        formSnapshot: serializeFormSnapshot(),
+        step: record.currentStep ?? 0,
+        documentsSnapshot: serializeDocumentsSnapshot(),
+      })
       saveMessage.value = 'Saved to your account'
+      await nextTick()
+      hydrating = false
     } catch (error) {
-      saveError.value = error.response?.data?.message || 'Could not load this enquiry.'
+      hydrating = false
+      saveError.value = getApiErrorMessage(error, 'Could not load this enquiry.')
     }
     return
   }
 
   if (route.query.edit !== undefined) {
+    hydrating = true
     const editStepBySection = [0, 2, 3, 4, 5, 6, 7, 8]
     currentStep.value = editStepBySection[Number(route.query.edit)] ?? 0
+    markSnapshotSaved()
+    await nextTick()
+    hydrating = false
   }
 }
 
@@ -224,14 +300,21 @@ async function nextStep() {
   if (!validateCurrentStep()) return
   if (currentStep.value === 9) {
     try {
-      const saved = await persistEnquiry()
-      const submitted = await submitEnquiry(saved.id)
+      const saved = await persistEnquiry({ createIfMissing: true })
+      const targetId = saved?.id || enquiryId.value
+      const submitted = await submitEnquiry(targetId)
+      cancelPendingSave()
+      hydrating = true
       submitComplete.value = true
       currentStep.value = 10
+      markSnapshotSaved()
+      await nextTick()
+      hydrating = false
       saveMessage.value = 'Enquiry submitted'
       saveMinimalEnquiryDraft({ id: submitted.id, currentStep: 10 })
     } catch (error) {
-      formError.value = error.response?.data?.message || 'Unable to submit the enquiry. Please try again.'
+      hydrating = false
+      formError.value = getApiErrorMessage(error, 'Unable to submit the enquiry. Please try again.')
       return
     }
   } else if (currentStep.value < steps.length - 1) {
@@ -248,14 +331,14 @@ async function sendMobileCode() {
   if (!validateCurrentStep()) return
   formError.value = ''
   try {
-    const saved = await persistEnquiry()
+    const saved = await persistEnquiry({ createIfMissing: true })
     const result = await sendEnquiryMobileOtp(saved.id)
     otpSent.value = true
     currentStep.value = 1
     await persistEnquiry()
     saveMessage.value = result.message
   } catch (error) {
-    formError.value = error.response?.data?.message || 'Unable to send the verification code.'
+    formError.value = getApiErrorMessage(error, 'Unable to send the verification code.')
   }
 }
 
@@ -264,12 +347,20 @@ async function verifyMobileCode() {
   formError.value = ''
   try {
     const result = await verifyEnquiryMobileOtp(enquiryId.value, otpCode.value)
-    Object.assign(form, result.enquiry.formData || {}, { phoneVerified: true })
+    const currentConsent = form.consent
+    hydrating = true
+    Object.assign(form, result.enquiry.formData || {}, {
+      phoneVerified: true,
+      consent: currentConsent || Boolean(result.enquiry.formData?.consent),
+    })
     otpCode.value = ''
+    await nextTick()
+    hydrating = false
     currentStep.value = 2
     await persistEnquiry()
   } catch (error) {
-    formError.value = error.response?.data?.message || 'Unable to verify the code.'
+    hydrating = false
+    formError.value = getApiErrorMessage(error, 'Unable to verify the code.')
   }
 }
 
@@ -280,15 +371,21 @@ async function resendMobileCode() {
     otpSent.value = true
     saveMessage.value = result.message
   } catch (error) {
-    formError.value = error.response?.data?.message || 'Unable to resend the verification code.'
+    formError.value = getApiErrorMessage(error, 'Unable to resend the verification code.')
   }
 }
 
 async function previousStep() {
-  if (currentStep.value > 0) {
+  if (currentStep.value > 0 && !submitComplete.value) {
     currentStep.value -= 1
     await persistEnquiry().catch(() => {})
   }
+}
+
+async function goToStep(index) {
+  if (index === currentStep.value || index > currentStep.value || submitComplete.value) return
+  currentStep.value = index
+  await persistEnquiry().catch(() => {})
 }
 
 async function saveAndExit() {
@@ -343,14 +440,18 @@ async function addDocuments(event) {
       dataUrl: await readFile(file),
     })))
     uploadedFiles.value = [...uploadedFiles.value, ...additions]
-    scheduleSave()
-    if (enquiryId.value) await persistEnquiry()
+    if (enquiryId.value) {
+      await persistEnquiry()
+    } else {
+      scheduleSave()
+    }
   } catch (error) {
     formError.value = error.message || 'The selected files could not be attached.'
   }
 }
 
 watch(() => form.mobile, (value, previous) => {
+  if (hydrating) return
   if (previous !== undefined && value !== previous && currentStep.value < 2) {
     form.phoneVerified = false
     otpSent.value = false
@@ -358,15 +459,18 @@ watch(() => form.mobile, (value, previous) => {
   }
 })
 watch(form, scheduleSave, { deep: true })
-watch(currentStep, scheduleSave)
 onMounted(async () => {
   const savedDraft = readMinimalEnquiryDraft()
   if (route.query.resume === '1' || route.query.edit || route.query.id) {
     await restoreDraft(savedDraft)
   } else {
+    hydrating = true
     if (products.some(item => item.name === route.query.product)) form.product = String(route.query.product)
     if (route.query.amount && Number(route.query.amount) > 0) form.amount = String(route.query.amount)
     if (route.query.tenure && Number(route.query.tenure) > 0) form.tenure = String(route.query.tenure)
+    markSnapshotSaved()
+    await nextTick()
+    hydrating = false
   }
 })
 
@@ -394,7 +498,7 @@ onBeforeUnmount(() => {
       </div>
       <ol class="fc-pstep-list enquiry-steps">
         <li v-for="(step, index) in steps" :key="step">
-          <button type="button" class="fc-pstep" :class="{ 'is-current': currentStep === index, 'is-done': currentStep > index || (currentStep === index && stepCompletion(index) === 1) }" :disabled="index > currentStep" @click="currentStep = index">
+          <button type="button" class="fc-pstep" :class="{ 'is-current': currentStep === index, 'is-done': currentStep > index || (currentStep === index && stepCompletion(index) === 1) }" :disabled="index > currentStep" @click="goToStep(index)">
             <span class="fc-pstep__dot">{{ index + 1 }}</span><span class="fc-pstep__text"><span class="fc-pstep__title">{{ step }}</span></span>
           </button>
         </li>

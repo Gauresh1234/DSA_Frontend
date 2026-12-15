@@ -19,7 +19,7 @@ import {
 
 import FinConnectLogo from '@/components/auth/FinConnectLogo.vue'
 import { loanProducts } from '@/data/loanProducts'
-import { getCurrentCustomer, getEnquiries } from '@/services/api'
+import { getApiErrorMessage, getCurrentCustomer, getEnquiries } from '@/services/api'
 import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
 import { logoutCustomerSession } from '@/services/session'
 
@@ -105,7 +105,7 @@ async function loadCustomer() {
 
     loadError.value = !error.response
       ? 'We could not reach FinConnect. Check your connection and try again.'
-      : error.response.data?.message || 'Unable to load your account right now.'
+      : getApiErrorMessage(error, 'Unable to load your account right now.')
     return
   } finally {
     loading.value = false
@@ -117,7 +117,7 @@ async function loadCustomer() {
     enquiries.value = []
     enquiryError.value = error.response?.status === 404
       ? 'The backend on port 5000 is still running without the enquiry routes. Restart it from the updated backend folder, then retry.'
-      : error.response?.data?.message || 'We could not load your enquiries. Retry when the backend is available.'
+      : getApiErrorMessage(error, 'We could not load your enquiries. Retry when the backend is available.')
   }
 
   if (customer.value) {

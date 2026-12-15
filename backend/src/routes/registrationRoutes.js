@@ -1,8 +1,21 @@
 const express = require('express');
+const { createRateLimiter } = require('../middleware/rateLimiters');
 const { register } = require('../controllers/registrationController');
 
-const router = express.Router();
+function createRegistrationRouter() {
+  const router = express.Router();
 
-router.post('/', register);
+  const registrationLimiter = createRateLimiter({
+    limit: 10,
+    message: 'Too many requests, please wait a few minutes.',
+  });
+
+  router.post('/', registrationLimiter, register);
+
+  return router;
+}
+
+const router = createRegistrationRouter();
+router.createRegistrationRouter = createRegistrationRouter;
 
 module.exports = router;

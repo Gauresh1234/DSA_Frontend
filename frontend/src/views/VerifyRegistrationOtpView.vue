@@ -11,7 +11,7 @@ import {
 
 import AuthShell from '@/components/AuthShell.vue'
 import OtpInput from '@/components/auth/OtpInput.vue'
-import { resendRegistrationOtp, verifyRegistrationOtp } from '@/services/api'
+import { getApiErrorMessage, resendRegistrationOtp, verifyRegistrationOtp } from '@/services/api'
 
 const route = useRoute()
 const router = useRouter()
@@ -84,9 +84,10 @@ async function handleVerification() {
       }, REDIRECT_DELAY_MS)
     }
   } catch (error) {
-    errorMessage.value =
-      error.response?.data?.message ||
+    errorMessage.value = getApiErrorMessage(
+      error,
       'OTP verification failed. Please try again.'
+    )
     otp.value = ''
     shake()
   } finally {
@@ -110,7 +111,7 @@ async function handleResend() {
     })
     resendMessage.value = response.message || 'A new code was sent to your email.'
   } catch (error) {
-    errorMessage.value = error.response?.data?.message || 'Unable to resend the verification email.'
+    errorMessage.value = getApiErrorMessage(error, 'Unable to resend the verification email.')
   } finally {
     resendLoading.value = false
   }

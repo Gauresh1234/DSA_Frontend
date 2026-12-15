@@ -23,6 +23,7 @@ import {
 import AuthShell from '@/components/AuthShell.vue'
 import PasswordStrength from '@/components/auth/PasswordStrength.vue'
 import {
+  getApiErrorMessage,
   getSecurityQuestions,
   getCaptcha,
   registerCustomer,
@@ -603,7 +604,7 @@ function handleRegistrationError(error) {
     return false
   }
 
-  errorMessage.value = message || 'Registration failed. Please try again.'
+  errorMessage.value = getApiErrorMessage(error, 'Registration failed. Please try again.')
   openPopup('Registration unsuccessful', errorMessage.value, 'error')
   return false
 }

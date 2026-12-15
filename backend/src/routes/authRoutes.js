@@ -1,17 +1,5 @@
 const express = require('express');
-
-const rateLimit = require('express-rate-limit');
-
-const passwordResetLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many password-reset attempts. Please try again later.',
-  },
-});
+const { createRateLimiter } = require('../middleware/rateLimiters');
 
 const {
   login,
@@ -27,20 +15,47 @@ const {
 
 const { requireAuth } = require('../middleware/authMiddleware');
 
-const router = express.Router();
+function createAuthRouter() {
+  const router = express.Router();
 
-// Customer login
-router.post('/login', login);
+  const loginLimiter = createRateLimiter({
+    limit: 10,
+    message: 'Too many login attempts. Please wait a few minutes and try again.',
+  });
 
-// Password reset
-router.post('/forgot-password', passwordResetLimiter, forgotPassword);
-router.post('/verify-reset-otp', passwordResetLimiter, verifyResetOtp);
-router.post('/reset-password', passwordResetLimiter, resetPassword);
+  const forgotPasswordLimiter = createRateLimiter({
+    limit: 5,
+    message: 'Too many requests, please wait a few minutes.',
+  });
 
-// Get logged-in customer profile
-router.get('/me', requireAuth, getMe);
+  const verifyResetOtpLimiter = createRateLimiter({
+    limit: 10,
+    message: 'Too many requests, please wait a few minutes.',
+  });
 
-// Customer logout
-router.post('/logout', requireAuth, logout);
+  const resetPasswordLimiter = createRateLimiter({
+    limit: 10,
+    message: 'Too many requests, please wait a few minutes.',
+  });
+
+  // Customer login
+  router.post('/login', loginLimiter, login);
+
+  // Password reset
+  router.post('/forgot-password', forgotPasswordLimiter, forgotPassword);
+  router.post('/verify-reset-otp', verifyResetOtpLimiter, verifyResetOtp);
+  router.post('/reset-password', resetPasswordLimiter, resetPassword);
+
+  // Get logged-in customer profile
+  router.get('/me', requireAuth, getMe);
+
+  // Customer logout
+  router.post('/logout', requireAuth, logout);
+
+  return router;
+}
+
+const router = createAuthRouter();
+router.createAuthRouter = createAuthRouter;
 
 module.exports = router;

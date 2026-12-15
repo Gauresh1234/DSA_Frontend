@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PortalLayout from '@/components/PortalLayout.vue'
-import { addEnquiryReply, getEnquiry, saveEnquiry } from '@/services/api'
+import { addEnquiryReply, getApiErrorMessage, getEnquiry, saveEnquiry } from '@/services/api'
 import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
 import { logoutCustomerSession } from '@/services/session'
 
@@ -56,7 +56,7 @@ async function loadEnquiry() {
       router.replace({ name: 'Login' })
       return
     }
-    loadError.value = error.response?.data?.message || 'Could not load this enquiry.'
+    loadError.value = getApiErrorMessage(error, 'Could not load this enquiry.')
   } finally {
     loading.value = false
   }
@@ -77,7 +77,7 @@ async function sendReply() {
     replySent.value = true
     reply.value = ''
   } catch (error) {
-    actionError.value = error.response?.data?.message || 'Could not send your reply.'
+    actionError.value = getApiErrorMessage(error, 'Could not send your reply.')
   }
 }
 
@@ -109,7 +109,7 @@ async function uploadDocument(event) {
       documents: [...(enquiry.value.documents || []), document],
     })
   } catch (error) {
-    actionError.value = error.response?.data?.message || error.message || 'Could not upload this document.'
+    actionError.value = getApiErrorMessage(error, error.message || 'Could not upload this document.')
   }
 }
 
