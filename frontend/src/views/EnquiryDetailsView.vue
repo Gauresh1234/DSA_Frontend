@@ -19,7 +19,8 @@ const actionError = ref('')
 const loggingOut = ref(false)
 const logoutError = ref('')
 const enquiry = ref(null)
-const enquiryId = computed(() => String(route.params.id || 'DSA-HL-2026-004812'))
+const enquiryId = computed(() => String(route.params.id || ''))
+const enquiryCode = computed(() => enquiry.value?.enquiryCode || enquiryId.value)
 const formData = computed(() => enquiry.value?.formData || {})
 const application = computed(() => ({
   title: enquiry.value?.product || 'Loan enquiry',
@@ -164,7 +165,7 @@ onMounted(loadEnquiry)
     <div v-else-if="enquiry" class="enquiry-detail">
       <RouterLink to="/dashboard" class="fc-link enquiry-back">← My enquiries</RouterLink>
       <div class="enquiry-detail__heading">
-        <div><h1 class="fc-h1">{{ application.title }} · {{ application.amount }}</h1><p class="fc-note">{{ enquiryId }} · started {{ application.started }} · last updated {{ application.updated }}</p></div>
+        <div><h1 class="fc-h1">{{ application.title }} · {{ application.amount }}</h1><p class="fc-note">{{ enquiryCode }} · started {{ application.started }} · last updated {{ application.updated }}</p></div>
         <span class="fc-chip" :class="enquiry.status === 'draft' ? 'fc-chip--wait' : 'fc-chip--info'">{{ application.status }}</span>
       </div>
 

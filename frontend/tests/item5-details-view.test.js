@@ -77,8 +77,10 @@ test('EnquiryDetailsView removes hardcoded lender prompt, renders neutral with_l
     uploadingDoc: false,
     uploadSuccess: '',
     enquiryId: '101',
+    enquiryCode: 'FC-101',
     enquiry: {
       id: 101,
+      enquiryCode: 'FC-101',
       status: 'with_lender',
       currentStep: 10,
       documents: [{ name: 'pan.pdf', size: 2048, dataUrl: 'data:application/pdf;base64,AA==' }],
@@ -96,6 +98,8 @@ test('EnquiryDetailsView removes hardcoded lender prompt, renders neutral with_l
     ],
   })
 
+  assert.match(withLenderHtml, />FC-101 · started/)
+  assert.doesNotMatch(withLenderHtml, />101 · started/)
   assert.match(withLenderHtml, /currently with a lender/i)
   assert.match(withLenderHtml, /Here is my latest salary slip\./)
   assert.match(withLenderHtml, /Upload document/)
@@ -116,7 +120,8 @@ test('EnquiryDetailsView removes hardcoded lender prompt, renders neutral with_l
     uploadingDoc: false,
     uploadSuccess: '',
     enquiryId: '102',
-    enquiry: { id: 102, status: 'draft', currentStep: 2, documents: [], replies: [] },
+    enquiryCode: 'FC-102',
+    enquiry: { id: 102, enquiryCode: 'FC-102', status: 'draft', currentStep: 2, documents: [], replies: [] },
     application: { title: 'Home loan', amount: '₹50 lakh', started: '1 Dec 2026', updated: '2 Dec 2026', status: 'Draft' },
     statusStage: -1,
     sections: [{ name: 'Loan need', value: '₹50 lakh · 20 years' }],
