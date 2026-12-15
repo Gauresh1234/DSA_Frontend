@@ -19,6 +19,7 @@ import {
   verifyPasswordResetOtp,
   resetPassword,
 } from '@/services/api'
+import { validatePasswordStrength } from '@/services/passwordValidation'
 
 const router = useRouter()
 
@@ -319,12 +320,11 @@ function validatePassword() {
   fieldErrors.newPassword = ''
   fieldErrors.confirmPassword = ''
 
-  if (!newPassword.value) {
-    fieldErrors.newPassword = 'Enter a new password.'
-  } else if (newPassword.value.length < 12) {
-    fieldErrors.newPassword = 'Password must be at least 12 characters.'
-  } else if (newPassword.value.length > 128) {
-    fieldErrors.newPassword = 'Password must be 128 characters or fewer.'
+  const passwordError = validatePasswordStrength(newPassword.value, {
+    emptyMessage: 'Enter a new password.',
+  })
+  if (passwordError) {
+    fieldErrors.newPassword = passwordError
   }
 
   if (!confirmPassword.value) {
@@ -488,7 +488,7 @@ onBeforeUnmount(() => {
             We sent it to <strong>{{ email.trim() }}</strong>. The code expires in 5 minutes.
           </template>
           <template v-else-if="step === 'password'">
-            Use at least 12 characters. A mix of letters, numbers and symbols is strongest.
+            Use at least 12 characters with at least three of uppercase, lowercase, numbers and symbols, without repeating patterns.
           </template>
           <template v-else>You can now log in with your new password.</template>
         </p>

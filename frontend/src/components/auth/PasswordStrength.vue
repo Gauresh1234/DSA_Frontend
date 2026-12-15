@@ -1,40 +1,32 @@
 <script setup>
 import { computed } from 'vue'
 import { Check } from '@lucide/vue'
+import { getPasswordChecks } from '@/services/passwordValidation'
 
 /*
  * Password strength meter shared by registration and password reset.
- * Only the 12-character minimum is enforced by the backend; the other
- * checks are guidance that raises the strength score.
+ * Enforces 12+ characters, at least three character types, and no
+ * repeated characters or simple repeating patterns.
  */
 const props = defineProps({
   password: { type: String, default: '' },
 })
 
-const checks = computed(() => ({
-  length: props.password.length >= 12,
-  uppercase: /[A-Z]/.test(props.password),
-  lowercase: /[a-z]/.test(props.password),
-  number: /[0-9]/.test(props.password),
-  special: /[^A-Za-z0-9]/.test(props.password),
-}))
+const checks = computed(() => getPasswordChecks(props.password))
 
 const requirements = computed(() => [
   { key: 'length', label: '12+ characters', met: checks.value.length },
   { key: 'uppercase', label: 'A–Z', met: checks.value.uppercase },
   { key: 'lowercase', label: 'a–z', met: checks.value.lowercase },
   { key: 'number', label: '0–9', met: checks.value.number },
-  { key: 'special', label: 'Symbol', met: checks.value.special },
+  { key: 'special', label: 'Symbol', met: checks.value.symbol },
+  { key: 'noRepeat', label: 'No repeating pattern', met: checks.value.noRepeat },
 ])
 
 const meter = computed(() => {
-  const score = Object.values(checks.value).filter(Boolean).length
-
-  // Shorter than 12 characters is never more than "Weak": the backend rejects it.
   if (!props.password) return { level: 0, label: 'Not set', tone: 'none' }
-  if (score <= 2 || !checks.value.length) return { level: 1, label: 'Weak', tone: 'weak' }
-  if (score === 3) return { level: 2, label: 'Fair', tone: 'fair' }
-  if (score === 4) return { level: 3, label: 'Good', tone: 'good' }
+  if (!checks.value.valid) return { level: 1, label: 'Weak', tone: 'weak' }
+  if (checks.value.classCount === 3 && props.password.length < 16) return { level: 3, label: 'Good', tone: 'good' }
   return { level: 4, label: 'Strong', tone: 'strong' }
 })
 </script>

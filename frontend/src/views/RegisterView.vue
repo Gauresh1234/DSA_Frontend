@@ -28,6 +28,7 @@ import {
   getCaptcha,
   registerCustomer,
 } from '@/services/api'
+import { getPasswordChecks, validatePasswordStrength } from '@/services/passwordValidation'
 
 const router = useRouter()
 
@@ -54,7 +55,7 @@ const STEPS = [
     title: 'Login credentials',
     short: 'Login',
     description: 'Choose how you will sign in to FinConnect.',
-    tip: 'Pick a username you will remember. A strong password mixes upper- and lower-case letters, numbers and symbols.',
+    tip: 'Pick a username you will remember. Use 12+ characters with at least three of uppercase, lowercase, numbers and symbols, without repeating patterns.',
     fields: ['username', 'password', 'confirmPassword'],
   },
   {
@@ -196,7 +197,7 @@ const completedChecks = computed(() => [
   EMAIL_PATTERN.test(form.email.trim()),
   validatePhoneNumber(),
   /^[a-zA-Z0-9_]{4,30}$/.test(form.username.trim()),
-  form.password.length >= 12,
+  getPasswordChecks(form.password).valid,
   passwordsMatch.value,
   ...form.securityAnswers.flatMap(item => [Boolean(item.questionId), item.answer.trim().length >= 2]),
   Boolean(form.captchaAnswer.trim()),
@@ -459,8 +460,9 @@ function validateForm() {
     errors.username = 'Username must contain 4–30 letters, numbers or underscores.'
   }
 
-  if (form.password.length < 12 || form.password.length > 128) {
-    errors.password = 'Password must contain between 12 and 128 characters.'
+  const passwordError = validatePasswordStrength(form.password)
+  if (passwordError) {
+    errors.password = passwordError
   }
 
   if (!form.confirmPassword) {
