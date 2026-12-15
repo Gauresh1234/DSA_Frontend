@@ -86,10 +86,15 @@ async function updateEnquiry(req, res) {
   const submittedFormData = safeObject(req.body.formData);
   const existingMobile = String(enquiry.formData?.mobile || '').replace(/\D/g, '');
   const updatedMobile = String(submittedFormData.mobile || '').replace(/\D/g, '');
+  const mobileChanged = existingMobile !== updatedMobile;
   const formData = {
     ...submittedFormData,
-    phoneVerified: existingMobile === updatedMobile && enquiry.formData?.phoneVerified === true,
+    phoneVerified: !mobileChanged && enquiry.formData?.phoneVerified === true,
   };
+  if (mobileChanged) {
+    enquiry.verificationOtpExpiresAt = null;
+    enquiry.verificationOtpMobile = null;
+  }
   const nextStep = Math.max(0, Math.min(MAX_STEP, Number(req.body.currentStep) || 0));
   if (req.body.documents !== undefined && !validDocuments(req.body.documents)) {
     return res.status(400).json({ success: false, message: 'Upload up to 10 PDF, PNG, JPEG or WebP files, each no larger than 5 MB.' });
@@ -140,7 +145,7 @@ async function sendMobileOtp(req, res) {
     return res.status(400).json({ success: false, message: 'Enter a valid 10-digit mobile number first.' });
   }
   if (enquiry.formData?.phoneVerified) {
-    return res.json({ success: true, message: 'This mobile number is already verified.' });
+    return res.json({ success: true, alreadyVerified: true, message: 'This mobile number is already verified.' });
   }
   if (enquiry.verificationOtpSentAt && Date.now() - new Date(enquiry.verificationOtpSentAt).getTime() < 60_000) {
     return res.status(429).json({ success: false, message: 'Please wait a minute before requesting another code.' });

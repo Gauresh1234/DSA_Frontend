@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch, onMounted, onBeforeUnmount, nextTick } 
 import { useRoute, useRouter } from 'vue-router'
 import PortalLayout from '@/components/PortalLayout.vue'
 import { createEnquiry, getApiErrorMessage, getEnquiry, resendEnquiryMobileOtp, saveEnquiry, sendEnquiryMobileOtp, submitEnquiry, verifyEnquiryMobileOtp } from '@/services/api'
+import { isVerifiedForMobile, normalizeMobile, resolveStep0NextAction, resolveStep1State } from '@/services/enquiryVerification'
 import { logoutCustomerSession, readMinimalEnquiryDraft, saveMinimalEnquiryDraft } from '@/services/session'
 
 const route = useRoute()
@@ -24,6 +25,8 @@ const submitComplete = ref(false)
 const uploadedFiles = ref([])
 const otpCode = ref('')
 const otpSent = ref(false)
+const verifiedMobile = ref('')
+const lastOtpMobile = ref('')
 const SAVE_DEBOUNCE_MS = 2000
 let saveTimer = null
 let isUnmounted = false
@@ -74,6 +77,23 @@ const stepFields = {
 
 const activeFields = computed(() => stepFields[currentStep.value] || [])
 const requiresProperty = computed(() => ['Home loan', 'Loan against property', 'Balance transfer'].includes(form.product))
+const isMobileVerified = computed(() => isVerifiedForMobile({
+  phoneVerified: form.phoneVerified,
+  mobile: form.mobile,
+  verifiedMobile: verifiedMobile.value,
+}))
+const step0Action = computed(() => resolveStep0NextAction({
+  phoneVerified: form.phoneVerified,
+  mobile: form.mobile,
+  verifiedMobile: verifiedMobile.value,
+  consent: form.consent,
+}))
+const step1State = computed(() => resolveStep1State({
+  phoneVerified: form.phoneVerified,
+  mobile: form.mobile,
+  verifiedMobile: verifiedMobile.value,
+  otpSent: otpSent.value,
+}))
 const progressPercent = computed(() => {
   if (currentStep.value >= 10) return 100
   const partial = stepCompletion(currentStep.value)
@@ -105,13 +125,19 @@ function stepCompletion(index) {
 function validateCurrentStep() {
   formError.value = ''
   if (currentStep.value === 0) {
-    if (!form.product || Number(form.amount) <= 0 || Number(form.tenure) < 1 || !form.city.trim() || !/^\d{10}$/.test(form.mobile.replace(/\D/g, ''))) {
+    if (!form.product || Number(form.amount) <= 0 || Number(form.tenure) < 1 || !form.city.trim() || !/^\d{10}$/.test(normalizeMobile(form.mobile))) {
       formError.value = 'Choose a loan, enter an amount and tenure, and add a city and valid 10-digit mobile number.'
       return false
     }
-  } else if (currentStep.value === 1 && (!form.consent || !/^\d{6}$/.test(otpCode.value))) {
-    formError.value = !form.consent ? 'Please give consent to continue.' : 'Enter the six-digit verification code.'
-    return false
+  } else if (currentStep.value === 1) {
+    if (!form.consent) {
+      formError.value = 'Please give consent to continue.'
+      return false
+    }
+    if (!isMobileVerified.value && !/^\d{6}$/.test(otpCode.value)) {
+      formError.value = 'Enter the six-digit verification code.'
+      return false
+    }
   } else if (currentStep.value === 2 && (!form.firstName.trim() || !form.lastName.trim() || !/^\S+@\S+\.\S+$/.test(form.email))) {
     formError.value = 'Enter your first name, last name and a valid email address.'
     return false
@@ -262,7 +288,9 @@ async function restoreDraft(saved = readMinimalEnquiryDraft()) {
         currentStep.value = editStepBySection[Number(route.query.edit)] ?? 0
       }
       submitComplete.value = record.status !== 'draft'
-      otpSent.value = Boolean(record.verificationOtpSentAt)
+      verifiedMobile.value = record.formData?.phoneVerified === true ? normalizeMobile(record.formData.mobile) : ''
+      otpSent.value = false
+      lastOtpMobile.value = ''
       markSnapshotSaved({
         formSnapshot: serializeFormSnapshot(),
         step: record.currentStep ?? 0,
@@ -290,10 +318,34 @@ async function restoreDraft(saved = readMinimalEnquiryDraft()) {
 
 async function nextStep() {
   if (currentStep.value === 0) {
+    if (!validateCurrentStep()) return
+    if (step0Action.value.action === 'continue') {
+      currentStep.value = step0Action.value.nextStep
+      await persistEnquiry().catch(() => {})
+      if (route.query.edit !== undefined && enquiryId.value) {
+        await router.replace({ query: { id: enquiryId.value } })
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      return
+    }
     await sendMobileCode()
     return
   }
   if (currentStep.value === 1) {
+    if (step1State.value.mode === 'verified') {
+      if (!validateCurrentStep()) return
+      currentStep.value = 2
+      await persistEnquiry().catch(() => {})
+      if (route.query.edit !== undefined && enquiryId.value) {
+        await router.replace({ query: { id: enquiryId.value } })
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      return
+    }
+    if (step1State.value.mode === 'needs_otp') {
+      await sendMobileCode()
+      return
+    }
     await verifyMobileCode()
     return
   }
@@ -328,16 +380,35 @@ async function nextStep() {
 }
 
 async function sendMobileCode() {
-  if (!validateCurrentStep()) return
+  if (!/^\d{10}$/.test(normalizeMobile(form.mobile))) {
+    formError.value = 'Enter a valid 10-digit mobile number first.'
+    return
+  }
+  if (currentStep.value === 0 && !validateCurrentStep()) return
   formError.value = ''
   try {
     const saved = await persistEnquiry({ createIfMissing: true })
     const result = await sendEnquiryMobileOtp(saved.id)
+    if (result.alreadyVerified) {
+      hydrating = true
+      form.phoneVerified = true
+      verifiedMobile.value = normalizeMobile(form.mobile)
+      otpSent.value = false
+      lastOtpMobile.value = ''
+      await nextTick()
+      hydrating = false
+      currentStep.value = form.consent ? 2 : 1
+      await persistEnquiry()
+      saveMessage.value = result.message
+      return
+    }
     otpSent.value = true
+    lastOtpMobile.value = normalizeMobile(form.mobile)
     currentStep.value = 1
     await persistEnquiry()
     saveMessage.value = result.message
   } catch (error) {
+    hydrating = false
     formError.value = getApiErrorMessage(error, 'Unable to send the verification code.')
   }
 }
@@ -353,6 +424,9 @@ async function verifyMobileCode() {
       phoneVerified: true,
       consent: currentConsent || Boolean(result.enquiry.formData?.consent),
     })
+    verifiedMobile.value = normalizeMobile(form.mobile)
+    otpSent.value = false
+    lastOtpMobile.value = ''
     otpCode.value = ''
     await nextTick()
     hydrating = false
@@ -450,11 +524,18 @@ async function addDocuments(event) {
   }
 }
 
-watch(() => form.mobile, (value, previous) => {
+watch(() => form.mobile, (value) => {
   if (hydrating) return
-  if (previous !== undefined && value !== previous && currentStep.value < 2) {
+  const normalized = normalizeMobile(value)
+  if (verifiedMobile.value && normalized !== verifiedMobile.value) {
     form.phoneVerified = false
+    verifiedMobile.value = ''
     otpSent.value = false
+    lastOtpMobile.value = ''
+    otpCode.value = ''
+  } else if (!isMobileVerified.value && otpSent.value && normalized !== lastOtpMobile.value) {
+    otpSent.value = false
+    lastOtpMobile.value = ''
     otpCode.value = ''
   }
 })
@@ -544,15 +625,22 @@ onBeforeUnmount(() => {
         <label class="fc-check"><input v-model="form.confirmed" type="checkbox"><span>I confirm these details are accurate and agree to the terms of this enquiry.</span></label>
       </div>
       <div v-else-if="currentStep < 9" class="fc-stack-m enquiry-step-content">
-        <div v-if="currentStep === 1" class="fc-alert fc-alert--info"><p>A six-digit code was sent to {{ form.mobile }}. Enter it below to verify this number.</p></div>
+        <div
+          v-if="currentStep === 1"
+          class="fc-alert"
+          :class="step1State.mode === 'verified' ? 'fc-alert--success' : 'fc-alert--info'"
+          :role="step1State.mode === 'verified' ? 'status' : undefined"
+        >
+          <p>{{ step1State.notice }}</p>
+        </div>
         <label v-for="field in activeFields" :key="field.key" v-show="currentStep !== 5 || requiresProperty" class="fc-field">
           <span class="fc-label">{{ field.label }}</span>
           <input v-model="form[field.key]" class="fc-input" :type="field.type || 'text'" :placeholder="field.placeholder">
         </label>
         <div v-if="currentStep === 5 && !requiresProperty" class="fc-card fc-card--soft"><strong>No property details needed</strong><p>This loan product can continue without property information.</p></div>
-        <label v-if="currentStep === 1" class="fc-field"><span class="fc-label">Six-digit verification code</span><input v-model="otpCode" class="fc-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Enter the code sent by SMS"></label>
+        <label v-if="currentStep === 1 && step1State.showCodeField" class="fc-field"><span class="fc-label">Six-digit verification code</span><input v-model="otpCode" class="fc-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Enter the code sent by SMS"></label>
         <label v-if="currentStep === 1" class="fc-check"><input v-model="form.consent" type="checkbox"><span>I agree to be contacted about this enquiry and consent to verification.</span></label>
-        <button v-if="currentStep === 1 && otpSent" type="button" class="fc-link enquiry-resend" @click="resendMobileCode">Resend code</button>
+        <button v-if="currentStep === 1 && step1State.showResendButton" type="button" class="fc-link enquiry-resend" @click="resendMobileCode">Resend code</button>
         <div v-if="currentStep === 3" class="fc-alert fc-alert--info"><p>Enter the PAN associated with your DigiLocker identity. Your advisor can confirm the KYC result as the application is reviewed.</p></div>
         <div v-if="currentStep === 7" class="fc-empty-state"><strong>Upload supporting documents</strong><p>PDF, PNG, JPEG or WebP files · 5 MB total maximum</p><input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" multiple aria-label="Choose supporting documents" @change="addDocuments"><ul v-if="uploadedFiles.length"><li v-for="file in uploadedFiles" :key="file.name"><a :href="file.dataUrl" :download="file.name">{{ file.name }}</a> · {{ Math.ceil(file.size / 1024) }} KB</li></ul></div>
       </div>
@@ -563,7 +651,7 @@ onBeforeUnmount(() => {
       <footer class="fc-form-foot enquiry-form-foot">
         <button v-if="currentStep > 0" type="button" class="fc-btn fc-btn--secondary" @click="previousStep">Back</button>
         <span class="fc-note">Step {{ currentStep + 1 }} of {{ steps.length }}</span>
-        <button type="button" class="fc-btn" :disabled="saving" @click="currentStep === 10 ? saveAndExit() : nextStep()">{{ currentStep === 0 ? 'Send OTP' : currentStep === 1 ? 'Verify code and continue' : currentStep === 9 ? 'Submit enquiry' : currentStep === 10 ? 'Back to my enquiries' : 'Continue' }}</button>
+        <button type="button" class="fc-btn" :disabled="saving" @click="currentStep === 10 ? saveAndExit() : nextStep()">{{ currentStep === 0 ? step0Action.buttonLabel : currentStep === 1 ? step1State.buttonLabel : currentStep === 9 ? 'Submit enquiry' : currentStep === 10 ? 'Back to my enquiries' : 'Continue' }}</button>
       </footer>
     </div>
   </PortalLayout>
