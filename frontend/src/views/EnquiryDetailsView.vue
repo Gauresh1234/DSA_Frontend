@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import PortalLayout from '@/components/PortalLayout.vue'
 import { addEnquiryReply, getEnquiry, saveEnquiry } from '@/services/api'
 import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
+import { logoutCustomerSession } from '@/services/session'
 
 const route = useRoute()
 const router = useRouter()
@@ -12,6 +13,8 @@ const replySent = ref(false)
 const loading = ref(true)
 const loadError = ref('')
 const actionError = ref('')
+const loggingOut = ref(false)
+const logoutError = ref('')
 const enquiry = ref(null)
 const enquiryId = computed(() => String(route.params.id || 'DSA-HL-2026-004812'))
 const formData = computed(() => enquiry.value?.formData || {})
@@ -110,6 +113,20 @@ async function uploadDocument(event) {
   }
 }
 
+async function handleLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  logoutError.value = ''
+  try {
+    const result = await logoutCustomerSession({ router })
+    if (!result.ok) {
+      logoutError.value = result.message
+    }
+  } finally {
+    loggingOut.value = false
+  }
+}
+
 onMounted(loadEnquiry)
 </script>
 
@@ -117,9 +134,12 @@ onMounted(loadEnquiry)
   <PortalLayout context="Loan enquiry" home-to="/dashboard" width="reading">
     <template #actions>
       <RouterLink to="/dashboard" class="fc-btn fc-btn--secondary">My enquiries</RouterLink>
-      <RouterLink to="/login" class="fc-btn fc-btn--secondary">Log out</RouterLink>
+      <button type="button" class="fc-btn fc-btn--secondary" :disabled="loggingOut" @click="handleLogout">
+        {{ loggingOut ? 'Logging out…' : 'Log out' }}
+      </button>
     </template>
 
+    <div v-if="logoutError" class="fc-alert fc-alert--error" role="alert">{{ logoutError }}</div>
     <div v-if="loading" class="fc-stack-m" role="status">Loading your enquiry…</div>
     <div v-else-if="loadError" class="fc-alert fc-alert--error" role="alert">{{ loadError }}</div>
     <div v-else-if="enquiry" class="enquiry-detail">

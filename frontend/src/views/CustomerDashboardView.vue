@@ -19,8 +19,9 @@ import {
 
 import FinConnectLogo from '@/components/auth/FinConnectLogo.vue'
 import { loanProducts } from '@/data/loanProducts'
-import { getCurrentCustomer, getEnquiries, logoutCustomer } from '@/services/api'
+import { getCurrentCustomer, getEnquiries } from '@/services/api'
 import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
+import { logoutCustomerSession } from '@/services/session'
 
 const router = useRouter()
 
@@ -132,18 +133,10 @@ async function handleLogout() {
   logoutError.value = ''
 
   try {
-    await logoutCustomer()
-    router.replace({ name: 'Login' })
-  } catch (error) {
-    if (error.response?.status === 401) {
-      // Session already gone: treat as logged out.
-      router.replace({ name: 'Login' })
-      return
+    const result = await logoutCustomerSession({ router })
+    if (!result.ok) {
+      logoutError.value = result.message
     }
-
-    logoutError.value = !error.response
-      ? 'Could not reach FinConnect to log you out. Please try again.'
-      : error.response.data?.message || 'Unable to log out. Please try again.'
   } finally {
     loggingOut.value = false
   }

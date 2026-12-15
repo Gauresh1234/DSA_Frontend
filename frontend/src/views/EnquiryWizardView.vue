@@ -1,8 +1,9 @@
 <script setup>
-import { computed, reactive, ref, watch, onMounted } from 'vue'
+import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PortalLayout from '@/components/PortalLayout.vue'
 import { createEnquiry, getEnquiry, resendEnquiryMobileOtp, saveEnquiry, sendEnquiryMobileOtp, submitEnquiry, verifyEnquiryMobileOtp } from '@/services/api'
+import { logoutCustomerSession, readMinimalEnquiryDraft, saveMinimalEnquiryDraft } from '@/services/session'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,11 +18,15 @@ const saving = ref(false)
 const saveMessage = ref('Your progress saves as you go.')
 const saveError = ref('')
 const formError = ref('')
+const loggingOut = ref(false)
+const logoutError = ref('')
 const submitComplete = ref(false)
 const uploadedFiles = ref([])
 const otpCode = ref('')
 const otpSent = ref(false)
-let saveTimer
+let saveTimer = null
+let isUnmounted = false
+let isLoggingOut = false
 let persistQueue = Promise.resolve()
 const products = [
   { name: 'Home loan', detail: 'Buy, build or extend a home' },
@@ -127,8 +132,14 @@ function validateCurrentStep() {
   return true
 }
 
+function cancelPendingSave() {
+  clearTimeout(saveTimer)
+  saveTimer = null
+}
+
 function persistEnquiry() {
   persistQueue = persistQueue.catch(() => {}).then(async () => {
+    if (isUnmounted || isLoggingOut) return null
     saving.value = true
     saveError.value = ''
     saveMessage.value = 'Saving your enquiry…'
@@ -141,15 +152,16 @@ function persistEnquiry() {
       const saved = enquiryId.value
         ? await saveEnquiry(enquiryId.value, payload)
         : await createEnquiry(payload)
+      if (isUnmounted || isLoggingOut) return saved
       enquiryId.value = String(saved.id)
       saveMessage.value = 'Saved just now'
       if (String(route.query.id || '') !== enquiryId.value) {
         router.replace({ query: { ...route.query, id: enquiryId.value } })
       }
-      localStorage.setItem('finconnect-enquiry-draft', JSON.stringify({ form: { ...form }, currentStep: currentStep.value, id: enquiryId.value }))
+      saveMinimalEnquiryDraft({ id: enquiryId.value, currentStep: currentStep.value })
       return saved
     } catch (error) {
-      saveError.value = error.response?.data?.message || 'Could not save to FinConnect. Your changes are kept in this browser; try again.'
+      saveError.value = error.response?.data?.message || 'Could not save to FinConnect. Keep this page open and try saving again.'
       saveMessage.value = 'Not saved to account'
       throw error
     } finally {
@@ -160,24 +172,23 @@ function persistEnquiry() {
 }
 
 function scheduleSave() {
+  if (isUnmounted || isLoggingOut) return
   saveError.value = ''
-  localStorage.setItem('finconnect-enquiry-draft', JSON.stringify({ form: { ...form }, currentStep: currentStep.value, id: enquiryId.value }))
+  if (enquiryId.value) {
+    saveMinimalEnquiryDraft({ id: enquiryId.value, currentStep: currentStep.value })
+  }
   saveMessage.value = 'Unsaved changes'
   saveMessage.value = 'Saving…'
-  clearTimeout(saveTimer)
+  cancelPendingSave()
   saveTimer = setTimeout(() => { persistEnquiry().catch(() => {}) }, 500)
 }
 
-async function restoreDraft() {
-  let saved = null
-  try {
-    saved = JSON.parse(localStorage.getItem('finconnect-enquiry-draft') || 'null')
-    if (saved?.form) Object.assign(form, saved.form)
-  } catch { /* Start with the sample draft when saved browser data is unavailable. */ }
+async function restoreDraft(saved = readMinimalEnquiryDraft()) {
+  const targetId = route.query.id ? String(route.query.id) : (route.query.resume === '1' && saved?.id ? saved.id : '')
 
-  if (route.query.id) {
+  if (targetId) {
     try {
-      const record = await getEnquiry(route.query.id)
+      const record = await getEnquiry(targetId)
       enquiryId.value = String(record.id)
       Object.assign(form, record.formData || {})
       uploadedFiles.value = record.documents || []
@@ -198,13 +209,6 @@ async function restoreDraft() {
   if (route.query.edit !== undefined) {
     const editStepBySection = [0, 2, 3, 4, 5, 6, 7, 8]
     currentStep.value = editStepBySection[Number(route.query.edit)] ?? 0
-    return
-  }
-
-  if (route.query.resume === '1') {
-    if (!saved?.form) Object.assign(form, { product: 'Personal loan', amount: '6', tenure: '5', city: 'Mumbai' })
-    enquiryId.value = saved?.id ? String(saved.id) : ''
-    currentStep.value = Math.max(0, Math.min(10, saved?.currentStep ?? 4))
   }
 }
 
@@ -225,7 +229,7 @@ async function nextStep() {
       submitComplete.value = true
       currentStep.value = 10
       saveMessage.value = 'Enquiry submitted'
-      localStorage.setItem('finconnect-enquiry-draft', JSON.stringify({ form: { ...form }, currentStep: 10, id: submitted.id }))
+      saveMinimalEnquiryDraft({ id: submitted.id, currentStep: 10 })
     } catch (error) {
       formError.value = error.response?.data?.message || 'Unable to submit the enquiry. Please try again.'
       return
@@ -292,6 +296,26 @@ async function saveAndExit() {
   router.push({ name: 'CustomerDashboard' })
 }
 
+async function handleLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  isLoggingOut = true
+  logoutError.value = ''
+  cancelPendingSave()
+  try {
+    const result = await logoutCustomerSession({
+      router,
+      beforeLogout: cancelPendingSave,
+    })
+    if (!result.ok) {
+      isLoggingOut = false
+      logoutError.value = result.message
+    }
+  } finally {
+    loggingOut.value = false
+  }
+}
+
 function readFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -336,13 +360,19 @@ watch(() => form.mobile, (value, previous) => {
 watch(form, scheduleSave, { deep: true })
 watch(currentStep, scheduleSave)
 onMounted(async () => {
+  const savedDraft = readMinimalEnquiryDraft()
   if (route.query.resume === '1' || route.query.edit || route.query.id) {
-    await restoreDraft()
+    await restoreDraft(savedDraft)
   } else {
     if (products.some(item => item.name === route.query.product)) form.product = String(route.query.product)
     if (route.query.amount && Number(route.query.amount) > 0) form.amount = String(route.query.amount)
     if (route.query.tenure && Number(route.query.tenure) > 0) form.tenure = String(route.query.tenure)
   }
+})
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  cancelPendingSave()
 })
 </script>
 
@@ -351,7 +381,9 @@ onMounted(async () => {
     <template #actions>
       <button type="button" class="fc-btn fc-btn--secondary" @click="saveAndExit">Save and resume later</button>
       <RouterLink to="/dashboard" class="fc-btn fc-btn--secondary">My enquiries</RouterLink>
-      <RouterLink to="/login" class="fc-btn fc-btn--secondary">Log out</RouterLink>
+      <button type="button" class="fc-btn fc-btn--secondary" :disabled="loggingOut" @click="handleLogout">
+        {{ loggingOut ? 'Logging out…' : 'Log out' }}
+      </button>
     </template>
 
     <template #nav>
@@ -375,6 +407,7 @@ onMounted(async () => {
         <div class="enquiry-progress-status__labels"><span>{{ progressPercent }}% complete</span><span>{{ saveMessage }}</span></div>
         <div class="fc-progress" role="progressbar" :aria-valuenow="progressPercent" aria-valuemin="0" aria-valuemax="100" :aria-label="`Enquiry ${progressPercent}% complete`"><span :style="{ width: `${progressPercent}%` }"></span></div>
       </div>
+      <div v-if="logoutError" class="fc-alert fc-alert--error" role="alert">{{ logoutError }}</div>
       <div v-if="saveError" class="fc-alert fc-alert--error" role="alert">{{ saveError }}</div>
       <div v-if="formError" class="fc-alert fc-alert--error" role="alert">{{ formError }}</div>
       <div class="fc-kicker">STEP {{ currentStep + 1 }} OF {{ steps.length }}</div>
