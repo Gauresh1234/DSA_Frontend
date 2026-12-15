@@ -43,7 +43,7 @@ cd frontend
 npm run build
 ```
 
-For deploying the DSA analytics dashboard inside Frappe under `/dashboards/`:
+For deploying the DSA analytics dashboard inside Frappe under `/dashboards/` (set `VITE_API_ADAPTER=frappe`, or set `VITE_API_BASE_URL` if also using Express):
 
 ```bash
 cd frontend
