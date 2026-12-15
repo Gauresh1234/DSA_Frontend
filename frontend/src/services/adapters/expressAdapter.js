@@ -6,7 +6,7 @@ const SAFE_METHODS = new Set(['get', 'head', 'options'])
 
 const DEV_API_BASE_URL = 'http://localhost:5000/api'
 
-export function resolveApiBaseUrl(env = import.meta?.env) {
+export function resolveApiBaseUrl(env = import.meta.env) {
   const configured = typeof env?.VITE_API_BASE_URL === 'string'
     ? env.VITE_API_BASE_URL.trim().replace(/\/+$/, '')
     : ''

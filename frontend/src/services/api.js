@@ -16,7 +16,7 @@ export {
   resolveApiBaseUrl,
 }
 
-export function resolveApiAdapterName(env = import.meta?.env) {
+export function resolveApiAdapterName(env = import.meta.env) {
   const raw = typeof env?.VITE_API_ADAPTER === 'string'
     ? env.VITE_API_ADAPTER.trim().toLowerCase()
     : ''

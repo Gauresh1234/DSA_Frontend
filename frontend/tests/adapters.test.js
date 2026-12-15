@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import api, {
   BackendNotAvailableError,
@@ -9,6 +12,36 @@ import api, {
 } from '../src/services/api.js'
 import expressAdapter from '../src/services/adapters/expressAdapter.js'
 import frappeAdapter, { createFrappeAdapter } from '../src/services/adapters/frappeAdapter.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const srcDir = path.resolve(__dirname, '../src')
+
+async function listSourceFiles(dir) {
+  const entries = await fs.readdir(dir, { withFileTypes: true })
+  const files = []
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      files.push(...await listSourceFiles(fullPath))
+    } else if (/\.(js|mjs|vue)$/.test(entry.name)) {
+      files.push(fullPath)
+    }
+  }
+  return files
+}
+
+test('frontend/src never uses optional chaining directly on import.meta?.env (breaks Vite env injection)', async () => {
+  const files = await listSourceFiles(srcDir)
+  assert.ok(files.length > 0)
+  for (const filePath of files) {
+    const content = await fs.readFile(filePath, 'utf8')
+    assert.equal(
+      content.includes('import.meta?.env'),
+      false,
+      `${path.relative(srcDir, filePath)} must use import.meta.env instead of import.meta?.env`
+    )
+  }
+})
 
 test('resolveApiAdapterName and getApiAdapter default to express and support frappe cleanly', () => {
   assert.equal(resolveApiAdapterName({}), 'express')

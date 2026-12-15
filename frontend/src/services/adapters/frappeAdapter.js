@@ -8,7 +8,7 @@ function readCsrfCookie(cookieHeader) {
   return match ? decodeURIComponent(match[1]) : ''
 }
 
-function defaultSiteUrl(env = import.meta?.env) {
+function defaultSiteUrl(env = import.meta.env) {
   const configured = typeof env?.VITE_FRAPPE_SITE_URL === 'string'
     ? env.VITE_FRAPPE_SITE_URL.trim().replace(/\/+$/, '')
     : ''
