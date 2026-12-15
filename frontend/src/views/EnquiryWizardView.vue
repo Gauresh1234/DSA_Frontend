@@ -10,7 +10,7 @@ const route = useRoute()
 const router = useRouter()
 
 const steps = [
-  'Loan need', 'Verify and consent', 'About you', 'KYC (DigiLocker)', 'Work and income',
+  'Loan need', 'Verify and consent', 'About you', 'PAN details', 'Work and income',
   'Property', 'Co-applicants', 'Documents', 'Eligibility and lender', 'Review and submit', 'Submitted',
 ]
 const currentStep = ref(0)
@@ -654,7 +654,7 @@ onBeforeUnmount(() => {
         <label v-if="currentStep === 1 && step1State.showCodeField" class="fc-field"><span class="fc-label">Six-digit verification code</span><input v-model="otpCode" class="fc-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Enter the code sent by SMS"></label>
         <label v-if="currentStep === 1" class="fc-check"><input v-model="form.consent" type="checkbox"><span>I agree to be contacted about this enquiry and consent to verification.</span></label>
         <button v-if="currentStep === 1 && step1State.showResendButton" type="button" class="fc-link enquiry-resend" @click="resendMobileCode">Resend code</button>
-        <div v-if="currentStep === 3" class="fc-alert fc-alert--info"><p>Enter the PAN associated with your DigiLocker identity. Your advisor can confirm the KYC result as the application is reviewed.</p></div>
+        <div v-if="currentStep === 3" class="fc-alert fc-alert--info"><p>Enter your 10-character PAN (for example ABCDE1234F). Your advisor will review and verify these details.</p></div>
         <div v-if="currentStep === 7" class="fc-empty-state"><strong>Upload supporting documents</strong><p>PDF, PNG, JPEG or WebP files · 5 MB total maximum</p><input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" multiple aria-label="Choose supporting documents" @change="addDocuments"><ul v-if="uploadedFiles.length"><li v-for="file in uploadedFiles" :key="file.name"><a :href="file.dataUrl" :download="file.name">{{ file.name }}</a> · {{ Math.ceil(file.size / 1024) }} KB</li></ul></div>
       </div>
       <div v-else class="fc-stack-m enquiry-step-content">

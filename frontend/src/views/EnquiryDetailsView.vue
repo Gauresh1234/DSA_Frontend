@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PortalLayout from '@/components/PortalLayout.vue'
 import { addEnquiryDocuments, addEnquiryReply, getApiErrorMessage, getEnquiry } from '@/services/api'
-import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
+import { getEnquiryProgress, getEnquiryStage, maskPan } from '@/services/enquiryProgress'
 import { logoutCustomerSession } from '@/services/session'
 
 const route = useRoute()
@@ -33,7 +33,7 @@ const statusStage = computed(() => getEnquiryStage(enquiry.value?.status))
 const sections = computed(() => [
   { name: 'Loan need', value: `₹${formData.value.amount || '—'} lakh · ${formData.value.tenure || '—'} years` },
   { name: 'About you', value: [formData.value.firstName, formData.value.lastName].filter(Boolean).join(' ') || 'Not provided' },
-  { name: 'KYC (DigiLocker)', value: formData.value.documents || 'Not completed' },
+  { name: 'PAN details', value: maskPan(formData.value.documents) || 'Not completed' },
   { name: 'Work and income', value: [formData.value.employment, formData.value.employer, formData.value.income && `₹${formData.value.income}/month`].filter(Boolean).join(' · ') || 'Not provided' },
   { name: 'Property', value: [formData.value.propertyName, formData.value.propertyValue && `₹${formData.value.propertyValue}`].filter(Boolean).join(' · ') || 'Not provided' },
   { name: 'Co-applicants', value: formData.value.coApplicant || 'None added' },

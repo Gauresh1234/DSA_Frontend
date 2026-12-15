@@ -41,7 +41,7 @@ const enquiryError = ref('')
 const loggingOut = ref(false)
 const logoutError = ref('')
 const enquiries = ref([])
-const ENQUIRY_STEPS = ['Loan need', 'Verify and consent', 'About you', 'KYC (DigiLocker)', 'Work and income', 'Property', 'Co-applicants', 'Documents', 'Eligibility and lender', 'Review and submit']
+const ENQUIRY_STEPS = ['Loan need', 'Verify and consent', 'About you', 'PAN details', 'Work and income', 'Property', 'Co-applicants', 'Documents', 'Eligibility and lender', 'Review and submit']
 
 let observer = null
 

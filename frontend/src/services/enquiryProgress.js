@@ -36,3 +36,10 @@ export function getEnquiryProgress(enquiry) {
 export function getEnquiryStage(status) {
   return ({ draft: -1, submitted: 0, documents_verified: 1, with_lender: 2, sanctioned: 3, disbursed: 4 })[status] ?? -1
 }
+
+export function maskPan(pan) {
+  const value = String(pan ?? '').trim()
+  if (!value) return ''
+  if (value.length <= 4) return '*'.repeat(value.length)
+  return `${'*'.repeat(value.length - 4)}${value.slice(-4)}`
+}
