@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "build:frappe": "vite build --base=/dashboards/",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "@inspira-ui/plugins": "^0.0.2",
