@@ -10,6 +10,9 @@ const route = useRoute()
 const router = useRouter()
 const reply = ref('')
 const replySent = ref(false)
+const sendingReply = ref(false)
+const uploadingDoc = ref(false)
+const uploadSuccess = ref('')
 const loading = ref(true)
 const loadError = ref('')
 const actionError = ref('')
@@ -41,9 +44,16 @@ const history = computed(() => (enquiry.value?.history || []).slice().reverse().
   items: [event.detail || event.action],
 })))
 const documents = computed(() => enquiry.value?.documents || [])
+const replies = computed(() => (Array.isArray(enquiry.value?.replies) ? enquiry.value.replies : []))
 
 function formatDate(value) {
   return value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value)) : 'just now'
+}
+
+function formatDateTime(value) {
+  return value
+    ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value))
+    : 'just now'
 }
 
 async function loadEnquiry() {
@@ -67,17 +77,23 @@ function editSection(index) {
 }
 
 async function sendReply() {
+  if (sendingReply.value) return
   actionError.value = ''
+  replySent.value = false
+  uploadSuccess.value = ''
   if (!reply.value.trim()) {
     actionError.value = 'Write a reply before sending it.'
     return
   }
+  sendingReply.value = true
   try {
     enquiry.value = await addEnquiryReply(enquiryId.value, reply.value.trim())
     replySent.value = true
     reply.value = ''
   } catch (error) {
     actionError.value = getApiErrorMessage(error, 'Could not send your reply.')
+  } finally {
+    sendingReply.value = false
   }
 }
 
@@ -91,7 +107,10 @@ function readFile(file) {
 }
 
 async function uploadDocument(event) {
+  if (uploadingDoc.value) return
   actionError.value = ''
+  uploadSuccess.value = ''
+  replySent.value = false
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file) return
@@ -101,11 +120,15 @@ async function uploadDocument(event) {
     actionError.value = 'Choose a PDF, PNG, JPEG or WebP file, keeping total uploads under 5 MB.'
     return
   }
+  uploadingDoc.value = true
   try {
     const document = { name: file.name, type: file.type, size: file.size, dataUrl: await readFile(file) }
     enquiry.value = await addEnquiryDocuments(enquiryId.value, [document])
+    uploadSuccess.value = `${file.name} uploaded.`
   } catch (error) {
     actionError.value = getApiErrorMessage(error, error.message || 'Could not upload this document.')
+  } finally {
+    uploadingDoc.value = false
   }
 }
 
@@ -153,29 +176,49 @@ onMounted(loadEnquiry)
         <div v-for="(stage, index) in ['Submitted', 'Documents verified', 'With lender', 'Sanctioned', 'Disbursed']" :key="stage" :class="{ 'is-done': index < statusStage, 'is-current': index === statusStage }"><span></span><small>{{ stage }}</small></div>
       </div>
 
-      <section v-if="enquiry.status === 'with_lender'" class="attention-panel" aria-labelledby="attention-title">
-        <h2 id="attention-title">Needs your attention</h2>
-        <p><strong>{{ application.lender }} asked on 26 Nov 2026:</strong> Please share the approved building plan and the builder NOC for Sea View Residency.</p>
-        <label class="fc-field"><span class="fc-label">Your reply</span><textarea v-model="reply" class="fc-input" rows="3" placeholder="Type a reply, then attach the documents below"></textarea></label>
-        <div v-if="replySent" class="fc-alert fc-alert--success" role="status">Your reply was saved.</div>
-        <div v-if="actionError" class="fc-alert fc-alert--error" role="alert">{{ actionError }}</div>
-        <button type="button" class="fc-btn" @click="sendReply">Send reply</button>
-        <div class="document-list">
-          <div v-for="doc in [
-            { name: 'Approved building plan', hint: 'From the builder or authority' },
-            { name: 'OC / CC or builder NOC', hint: 'Depends on construction stage' },
-            { name: 'Income proof — Priya Mehta', hint: 'Salary slips, pension slip or ITR' },
-          ]" :key="doc.name" class="document-row">
-            <div><strong>{{ doc.name }}</strong><small>{{ doc.hint }}</small></div>
-            <label class="fc-btn fc-btn--secondary upload-button">Upload<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden @change="uploadDocument"></label>
-          </div>
+      <div v-if="enquiry.status === 'with_lender'" class="fc-alert fc-alert--info" role="status">
+        <p>Your enquiry is currently with a lender for review. You can send a message or upload supporting documents below.</p>
+      </div>
+
+      <section v-if="enquiry.status !== 'draft'" class="detail-section" aria-labelledby="updates-title">
+        <div>
+          <h2 id="updates-title" class="fc-h2">Updates and documents</h2>
+          <p class="fc-note">Send a message or attach supporting documents for your advisor.</p>
         </div>
+
+        <div v-if="replies.length" class="reply-list" aria-label="Previous replies">
+          <article v-for="(item, index) in replies" :key="`${item.at || index}-${index}`" class="reply-card">
+            <div class="reply-card__meta">
+              <strong>{{ item.sender === 'customer' ? 'You' : 'FinConnect' }}</strong>
+              <small>{{ formatDateTime(item.at) }}</small>
+            </div>
+            <p>{{ item.message }}</p>
+          </article>
+        </div>
+
+        <label class="fc-field">
+          <span class="fc-label">Your reply</span>
+          <textarea v-model="reply" class="fc-input" rows="3" placeholder="Write a message for your advisor"></textarea>
+        </label>
+        <div v-if="replySent" class="fc-alert fc-alert--success" role="status">Your reply was saved.</div>
+        <div v-if="uploadSuccess" class="fc-alert fc-alert--success" role="status">{{ uploadSuccess }}</div>
+        <div v-if="actionError" class="fc-alert fc-alert--error" role="alert">{{ actionError }}</div>
+        <div class="fc-row-wrap">
+          <button type="button" class="fc-btn" :disabled="sendingReply" @click="sendReply">
+            {{ sendingReply ? 'Sending…' : 'Send reply' }}
+          </button>
+          <label class="fc-btn fc-btn--secondary upload-button" :aria-disabled="uploadingDoc">
+            {{ uploadingDoc ? 'Uploading…' : 'Upload document' }}
+            <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden :disabled="uploadingDoc" @change="uploadDocument">
+          </label>
+        </div>
+        <p class="fc-note">PDF, PNG, JPEG or WebP · 5 MB total maximum across all files.</p>
       </section>
       <div v-else-if="actionError" class="fc-alert fc-alert--error" role="alert">{{ actionError }}</div>
 
       <section v-if="documents.length" class="detail-section">
         <div><h2 class="fc-h2">Uploaded documents</h2><p class="fc-note">Your files are attached to this enquiry.</p></div>
-        <div class="fc-list"><div v-for="doc in documents" :key="doc.name" class="fc-row"><a :href="doc.dataUrl" :download="doc.name">{{ doc.name }}</a><small>{{ Math.ceil(doc.size / 1024) }} KB</small></div></div>
+        <div class="fc-list"><div v-for="(doc, index) in documents" :key="`${doc.name}-${index}`" class="fc-row"><a :href="doc.dataUrl" :download="doc.name">{{ doc.name }}</a><small>{{ Math.ceil(doc.size / 1024) }} KB</small></div></div>
       </section>
 
       <section class="detail-section">
@@ -216,17 +259,12 @@ onMounted(loadEnquiry)
 .detail-progress .is-current span { background: var(--fc-blue); }
 .detail-progress small { display: block; margin-top: 6px; color: var(--fc-muted); font-size: 12px; }
 .detail-progress .is-current small { color: var(--fc-blue-deep); font-weight: 600; }
-.attention-panel { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--fc-orange-line); border-radius: 12px; background: var(--fc-orange-tint); }
-.attention-panel h2 { margin: 0; color: var(--fc-orange-ink); font-family: var(--fc-display); font-size: 20px; }
-.attention-panel > p { margin: 0; color: var(--fc-orange-ink); line-height: 1.5; }
-.attention-panel .fc-field { width: 100%; }
-.attention-panel .fc-btn { align-self: flex-start; }
-.document-list { overflow: hidden; border: 1px solid var(--fc-line); border-radius: 10px; background: #fff; }
-.document-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 14px; border-bottom: 1px solid var(--fc-line-soft); }
-.document-row:last-child { border-bottom: 0; }
-.document-row strong,.document-row small { display: block; }
-.document-row strong { font-size: 13px; }
-.document-row small { margin-top: 3px; color: var(--fc-muted); font-size: 12px; }
+.reply-list { display: flex; flex-direction: column; gap: 10px; }
+.reply-card { padding: 12px 14px; border: 1px solid var(--fc-line); border-radius: 10px; background: var(--fc-surface); }
+.reply-card__meta { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.reply-card__meta strong { font-size: 13px; }
+.reply-card__meta small { color: var(--fc-muted); font-size: 12px; }
+.reply-card p { margin: 0; color: var(--fc-ink-2); font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
 .upload-button { position: relative; cursor: pointer; }
 .detail-section { display: flex; flex-direction: column; gap: 10px; }
 .detail-section h2 { margin-bottom: 4px; }
