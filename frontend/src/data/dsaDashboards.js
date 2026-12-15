@@ -1,9 +1,156 @@
-const card = (title, value, format = 'number', change = 0, doctype = 'Loan Enquiry', options = {}) => ({
-  // These local definitions describe the card; only the signed-in data
-  // source may supply a metric value. Until then, show zero.
-  title, value: 0, format, change: 0, doctype, lowerIsBetter: Boolean(options.lowerIsBetter),
-  description: options.lowerIsBetter ? 'lower_is_better' : '',
-})
+const cardSampleMetrics = new WeakMap()
+
+const card = (title, value, format = 'number', change = 0, doctype = 'Loan Enquiry', options = {}) => {
+  // Keep zeroed defaults on card metadata so live mode never displays
+  // illustrative numbers if remote values are unavailable.
+  const entry = {
+    title,
+    value: 0,
+    format,
+    change: 0,
+    doctype,
+    lowerIsBetter: Boolean(options.lowerIsBetter),
+    description: options.lowerIsBetter ? 'lower_is_better' : '',
+  }
+  cardSampleMetrics.set(entry, {
+    value: Number(value) || 0,
+    change: Number(change) || 0,
+  })
+  return entry
+}
+
+const sampleChartsByTitle = {
+  'Disbursed value by month': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [{ name: 'Disbursed (₹ L)', values: [148, 172, 165, 198, 224, 256] }],
+  },
+  'Enquiries started vs submitted': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [
+      { name: 'Started', values: [210, 235, 220, 260, 285, 310] },
+      { name: 'Submitted', values: [142, 164, 158, 188, 206, 228] },
+    ],
+  },
+  'Pipeline by stage': {
+    labels: ['Submitted', 'With lender', 'Sanctioned', 'Disbursed'],
+    datasets: [{ name: 'Enquiries', values: [320, 214, 148, 96] }],
+  },
+  'Product mix': {
+    labels: ['Home loan', 'LAP', 'Personal loan', 'Business loan', 'Vehicle loan'],
+    datasets: [{ name: 'Share', values: [440, 230, 265, 190, 123] }],
+  },
+  'Disbursed by lender': {
+    labels: ['Lender A', 'Lender B', 'Lender C', 'Lender D'],
+    datasets: [{ name: 'Disbursed (₹ L)', values: [340, 285, 210, 165] }],
+  },
+  'Disbursal by branch': {
+    labels: ['Mumbai', 'Pune', 'Bengaluru', 'Delhi'],
+    datasets: [{ name: 'Disbursed (₹ L)', values: [410, 275, 320, 245] }],
+  },
+  'Logins by advisor': {
+    datasets: [{ name: 'Logins', values: [24, 19, 22, 16, 13] }],
+  },
+  'Team pipeline by stage': {
+    labels: ['Submitted', 'With lender', 'Sanctioned', 'Disbursed'],
+    datasets: [{ name: 'Open files', values: [142, 118, 76, 50] }],
+  },
+  'Login to sanction trend': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [{ name: 'Sanctions', values: [42, 48, 45, 54, 61, 68] }],
+  },
+  'Enquiries by source': {
+    datasets: [{ name: 'Enquiries', values: [84, 112, 96, 58, 36] }],
+  },
+  'Ageing of open enquiries': {
+    datasets: [{ name: 'Files', values: [184, 118, 56, 28] }],
+  },
+  'My enquiries by stage': {
+    labels: ['Draft', 'Submitted', 'With lender', 'Sanctioned'],
+    datasets: [{ name: 'Files', values: [9, 14, 12, 7] }],
+  },
+  'My logins vs target': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [
+      { name: 'Logins', values: [14, 16, 15, 19, 21, 24] },
+      { name: 'Target', values: [18, 18, 20, 20, 22, 22] },
+    ],
+  },
+  'My product mix': {
+    labels: ['Home loan', 'LAP', 'Personal loan', 'Business loan'],
+    datasets: [{ name: 'Files', values: [18, 9, 10, 5] }],
+  },
+  'Follow-ups due in 7 days': {
+    datasets: [{ name: 'Tasks', values: [6, 8, 5, 7, 4, 2, 1] }],
+  },
+  'Document status': {
+    labels: ['Verified', 'Awaiting review', 'Pending upload', 'Rejected'],
+    datasets: [{ name: 'Documents', values: [192, 38, 64, 12] }],
+  },
+  'Verification queue by age': {
+    datasets: [{ name: 'Files', values: [18, 11, 6, 3] }],
+  },
+  'Rejection reasons': {
+    datasets: [{ name: 'Rejected', values: [5, 4, 2, 1] }],
+  },
+  'Lender queries raised vs closed': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [
+      { name: 'Raised', values: [28, 32, 25, 34, 29, 26] },
+      { name: 'Closed', values: [24, 30, 23, 31, 27, 25] },
+    ],
+  },
+  'Bank statement fetch success': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [{ name: 'Success (%)', values: [81, 83, 84, 86, 88, 91] }],
+  },
+  'Turnaround by lender': {
+    datasets: [{ name: 'Avg days', values: [7, 9, 8, 11] }],
+  },
+  'Sanction rate by lender': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [{ name: 'Sanction rate (%)', values: [58, 60, 61, 63, 62, 64] }],
+  },
+  'Rejection reasons by lender': {
+    datasets: [{ name: 'Cases', values: [24, 19, 15, 8] }],
+  },
+  'Logins by lender': {
+    datasets: [{ name: 'Logins', values: [72, 58, 49, 35] }],
+  },
+  'Enquiries by partner · top 10': {
+    datasets: [{ name: 'Enquiries', values: [74, 62, 54, 48, 90] }],
+  },
+  'Referrals by month': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [{ name: 'Referrals', values: [38, 44, 49, 53, 61, 68] }],
+  },
+  'Payout status': {
+    datasets: [{ name: 'Count', values: [42, 18, 12, 4] }],
+  },
+  'New partners onboarded': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [{ name: 'Partners', values: [9, 12, 11, 15, 14, 18] }],
+  },
+  'Commission earned vs received': {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [
+      { name: 'Earned (₹ L)', values: [14, 16, 15, 18, 20, 22] },
+      { name: 'Received (₹ L)', values: [11, 13, 14, 15, 17, 19] },
+    ],
+  },
+  'Receivable by lender': {
+    datasets: [{ name: 'Receivable (₹ L)', values: [16, 13, 10, 8] }],
+  },
+  'Receivable ageing': {
+    datasets: [{ name: 'Invoices', values: [34, 19, 12, 6] }],
+  },
+  'Payout by product': {
+    datasets: [{ name: 'Share', values: [48, 22, 19, 11] }],
+  },
+  'My referrals by stage': {
+    labels: ['Submitted', 'With lender', 'Sanctioned', 'Disbursed'],
+    datasets: [{ name: 'Referrals', values: [6, 5, 4, 3] }],
+  },
+}
 
 const chart = (title, type, width = 'Half', labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun']) => ({ title, type, width, labels })
 
@@ -76,7 +223,27 @@ export const personas = [
 
 export const buildDemoDashboard = dashboard => ({
   ...dashboard,
-  charts: dashboard.charts.map(item => ({ ...item, labels: [], datasets: [] })),
+  cards: (dashboard.cards || []).map((item) => {
+    const sample = cardSampleMetrics.get(item) || { value: 0, change: 0 }
+    return {
+      ...item,
+      value: sample.value,
+      change: sample.change,
+    }
+  }),
+  charts: (dashboard.charts || []).map((item) => {
+    const sample = sampleChartsByTitle[item.title]
+    const labels = sample?.labels || item.labels || ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun']
+    const datasets = (sample?.datasets || [{ name: item.title, values: labels.map((_, idx) => 20 + idx * 5) }]).map(series => ({
+      name: series.name,
+      values: series.values.slice(0, labels.length),
+    }))
+    return {
+      ...item,
+      labels,
+      datasets,
+    }
+  }),
 })
 
 export function dashboardByName(name) {
