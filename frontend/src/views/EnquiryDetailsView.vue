@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PortalLayout from '@/components/PortalLayout.vue'
-import { addEnquiryReply, getApiErrorMessage, getEnquiry, saveEnquiry } from '@/services/api'
+import { addEnquiryDocuments, addEnquiryReply, getApiErrorMessage, getEnquiry } from '@/services/api'
 import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
 import { logoutCustomerSession } from '@/services/session'
 
@@ -103,11 +103,7 @@ async function uploadDocument(event) {
   }
   try {
     const document = { name: file.name, type: file.type, size: file.size, dataUrl: await readFile(file) }
-    enquiry.value = await saveEnquiry(enquiryId.value, {
-      formData: formData.value,
-      currentStep: enquiry.value.currentStep,
-      documents: [...(enquiry.value.documents || []), document],
-    })
+    enquiry.value = await addEnquiryDocuments(enquiryId.value, [document])
   } catch (error) {
     actionError.value = getApiErrorMessage(error, error.message || 'Could not upload this document.')
   }
@@ -183,11 +179,16 @@ onMounted(loadEnquiry)
       </section>
 
       <section class="detail-section">
-        <div><h2 class="fc-h2">Your details</h2><p class="fc-note">Edit any section. Changes after submission go to your advisor, who updates the lender if needed.</p></div>
+        <div>
+          <h2 class="fc-h2">Your details</h2>
+          <p class="fc-note">
+            {{ enquiry.status === 'draft' ? 'Edit any section.' : 'Contact your advisor to change submitted details.' }}
+          </p>
+        </div>
         <div class="fc-list">
           <div v-for="(section, index) in sections" :key="section.name" class="fc-row detail-data-row">
             <div class="fc-row__main"><strong>{{ section.name }}</strong><small>{{ section.value }}</small></div>
-            <button type="button" class="fc-btn fc-btn--secondary" @click="editSection(index)">Edit</button>
+            <button v-if="enquiry.status === 'draft'" type="button" class="fc-btn fc-btn--secondary" @click="editSection(index)">Edit</button>
           </div>
         </div>
       </section>

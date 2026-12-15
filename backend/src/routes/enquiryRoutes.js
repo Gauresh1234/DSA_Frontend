@@ -7,6 +7,7 @@ const {
   getEnquiry,
   updateEnquiry,
   submitEnquiry,
+  addDocuments,
   addReply,
   sendMobileOtp,
   verifyMobileOtp,
@@ -37,6 +38,7 @@ function createEnquiryRouter() {
   router.get('/:id', getEnquiry);
   router.patch('/:id', updateEnquiry);
   router.post('/:id/submit', submitEnquiry);
+  router.post('/:id/documents', addDocuments);
   router.post('/:id/replies', addReply);
   router.post('/:id/send-otp', sendOtpLimiter, sendMobileOtp);
   router.post('/:id/verify-otp', verifyOtpLimiter, verifyMobileOtp);

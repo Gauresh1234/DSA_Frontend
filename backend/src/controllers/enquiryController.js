@@ -16,17 +16,46 @@ const publicEnquiry = enquiry => {
   return value;
 };
 
-function validDocuments(value) {
-  return Array.isArray(value)
-    && value.length <= MAX_DOCUMENTS
-    && value.every(document => document
-      && typeof document.name === 'string'
-      && document.name.length <= 255
-      && typeof document.dataUrl === 'string'
-      && document.dataUrl.length <= Math.ceil(MAX_DOCUMENT_BYTES * 4 / 3) + 100
-      && /^data:(application\/pdf|image\/(png|jpeg|webp));base64,/.test(document.dataUrl)
-      && Number(document.size) > 0
-      && Number(document.size) <= MAX_DOCUMENT_BYTES);
+function decodedDataUrlBytes(dataUrl) {
+  if (typeof dataUrl !== 'string') return 0;
+  const commaIndex = dataUrl.indexOf(',');
+  if (commaIndex === -1) return 0;
+  const base64 = dataUrl.slice(commaIndex + 1);
+  return Buffer.from(base64, 'base64').length;
+}
+
+function validSingleDocument(document) {
+  return Boolean(
+    document
+    && typeof document.name === 'string'
+    && document.name.trim().length > 0
+    && document.name.length <= 255
+    && typeof document.dataUrl === 'string'
+    && document.dataUrl.length <= Math.ceil(MAX_DOCUMENT_BYTES * 4 / 3) + 100
+    && /^data:(application\/pdf|image\/(png|jpeg|webp));base64,[A-Za-z0-9+/=]+$/.test(document.dataUrl)
+    && Number.isFinite(Number(document.size))
+    && Number(document.size) > 0
+    && Number(document.size) <= MAX_DOCUMENT_BYTES
+    && decodedDataUrlBytes(document.dataUrl) <= MAX_DOCUMENT_BYTES
+  );
+}
+
+function validDocuments(value, existing = []) {
+  if (!Array.isArray(value) || !Array.isArray(existing)) return false;
+  if (existing.length + value.length > MAX_DOCUMENTS) return false;
+  if (!value.every(validSingleDocument)) return false;
+
+  const totalReportedBytes = [...existing, ...value].reduce(
+    (sum, document) => sum + Number(document?.size || 0),
+    0
+  );
+  if (totalReportedBytes > MAX_DOCUMENT_BYTES) return false;
+
+  const totalDecodedBytes = [...existing, ...value].reduce(
+    (sum, document) => sum + decodedDataUrlBytes(document?.dataUrl),
+    0
+  );
+  return totalDecodedBytes <= MAX_DOCUMENT_BYTES;
 }
 
 function makeHistory(enquiry, action, detail) {
@@ -47,7 +76,7 @@ async function createEnquiry(req, res) {
   const formData = { ...safeObject(req.body.formData), phoneVerified: false };
   const documents = req.body.documents === undefined ? [] : req.body.documents;
   if (!validDocuments(documents)) {
-    return res.status(400).json({ success: false, message: 'Upload up to 10 PDF, PNG, JPEG or WebP files, each no larger than 5 MB.' });
+    return res.status(400).json({ success: false, message: 'Upload up to 10 PDF, PNG, JPEG or WebP files with 5 MB total size or less.' });
   }
   const requestedStep = Number(req.body.currentStep) || 0;
   const enquiry = await Enquiry.create({
@@ -83,6 +112,13 @@ async function updateEnquiry(req, res) {
   const enquiry = await findOwnedEnquiry(req, res);
   if (!enquiry) return;
 
+  if (enquiry.status !== 'draft') {
+    return res.status(409).json({
+      success: false,
+      message: 'Submitted enquiries cannot be edited. Contact your advisor to change submitted details.',
+    });
+  }
+
   const submittedFormData = safeObject(req.body.formData);
   const existingMobile = String(enquiry.formData?.mobile || '').replace(/\D/g, '');
   const updatedMobile = String(submittedFormData.mobile || '').replace(/\D/g, '');
@@ -97,7 +133,7 @@ async function updateEnquiry(req, res) {
   }
   const nextStep = Math.max(0, Math.min(MAX_STEP, Number(req.body.currentStep) || 0));
   if (req.body.documents !== undefined && !validDocuments(req.body.documents)) {
-    return res.status(400).json({ success: false, message: 'Upload up to 10 PDF, PNG, JPEG or WebP files, each no larger than 5 MB.' });
+    return res.status(400).json({ success: false, message: 'Upload up to 10 PDF, PNG, JPEG or WebP files with 5 MB total size or less.' });
   }
   const nextDocuments = req.body.documents === undefined ? enquiry.documents : req.body.documents;
   const stepChanged = nextStep !== enquiry.currentStep;
@@ -113,12 +149,58 @@ async function updateEnquiry(req, res) {
 async function submitEnquiry(req, res) {
   const enquiry = await findOwnedEnquiry(req, res);
   if (!enquiry) return;
+  if (enquiry.status !== 'draft') {
+    return res.status(409).json({
+      success: false,
+      message: 'This enquiry has already been submitted.',
+    });
+  }
   if (!enquiry.formData?.phoneVerified || !enquiry.formData?.confirmed) {
     return res.status(400).json({ success: false, message: 'Verify the mobile number and confirm the enquiry details before submitting.' });
   }
   enquiry.status = 'submitted';
   enquiry.currentStep = MAX_STEP;
   enquiry.history = makeHistory(enquiry, 'submitted', 'Application submitted');
+  await enquiry.save();
+  return res.json({ success: true, enquiry: publicEnquiry(enquiry) });
+}
+
+async function addDocuments(req, res) {
+  const enquiry = await findOwnedEnquiry(req, res);
+  if (!enquiry) return;
+
+  const incoming = Array.isArray(req.body.documents)
+    ? req.body.documents
+    : req.body.document
+      ? [req.body.document]
+      : [];
+
+  if (incoming.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: 'Choose at least one PDF, PNG, JPEG or WebP file to upload.',
+    });
+  }
+
+  const existing = Array.isArray(enquiry.documents) ? enquiry.documents : [];
+  if (!validDocuments(incoming, existing)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Upload up to 10 PDF, PNG, JPEG or WebP files with 5 MB total size or less.',
+    });
+  }
+
+  const normalizedAdditions = incoming.map(document => ({
+    name: document.name.trim(),
+    ...(typeof document.type === 'string' ? { type: document.type } : {}),
+    size: Number(document.size),
+    dataUrl: document.dataUrl,
+  }));
+
+  enquiry.documents = [...existing, ...normalizedAdditions];
+  for (const document of normalizedAdditions) {
+    enquiry.history = makeHistory(enquiry, 'document_added', `Added document: ${document.name}`);
+  }
   await enquiry.save();
   return res.json({ success: true, enquiry: publicEnquiry(enquiry) });
 }
@@ -140,6 +222,9 @@ async function addReply(req, res) {
 async function sendMobileOtp(req, res) {
   const enquiry = await findOwnedEnquiry(req, res);
   if (!enquiry) return;
+  if (enquiry.status !== 'draft') {
+    return res.status(409).json({ success: false, message: 'Submitted enquiries cannot be modified.' });
+  }
   const mobile = String(enquiry.formData?.mobile || '').replace(/\D/g, '');
   if (!/^\d{10}$/.test(mobile)) {
     return res.status(400).json({ success: false, message: 'Enter a valid 10-digit mobile number first.' });
@@ -173,6 +258,9 @@ async function sendMobileOtp(req, res) {
 async function verifyMobileOtp(req, res) {
   const enquiry = await findOwnedEnquiry(req, res);
   if (!enquiry) return;
+  if (enquiry.status !== 'draft') {
+    return res.status(409).json({ success: false, message: 'Submitted enquiries cannot be modified.' });
+  }
   const otp = String(req.body.otp || '');
   if (!/^\d{6}$/.test(otp) || !enquiry.verificationOtpSentAt
       || !enquiry.verificationOtpExpiresAt
@@ -206,6 +294,9 @@ async function verifyMobileOtp(req, res) {
 async function resendMobileOtp(req, res) {
   const enquiry = await findOwnedEnquiry(req, res);
   if (!enquiry) return;
+  if (enquiry.status !== 'draft') {
+    return res.status(409).json({ success: false, message: 'Submitted enquiries cannot be modified.' });
+  }
   const mobile = String(enquiry.formData?.mobile || '').replace(/\D/g, '');
   if (enquiry.formData?.phoneVerified || !enquiry.verificationOtpSentAt
       || enquiry.verificationOtpMobile !== mobile
@@ -230,4 +321,4 @@ async function resendMobileOtp(req, res) {
   }
 }
 
-module.exports = { listEnquiries, createEnquiry, getEnquiry, updateEnquiry, submitEnquiry, addReply, sendMobileOtp, verifyMobileOtp, resendMobileOtp };
+module.exports = { listEnquiries, createEnquiry, getEnquiry, updateEnquiry, submitEnquiry, addDocuments, addReply, sendMobileOtp, verifyMobileOtp, resendMobileOtp };

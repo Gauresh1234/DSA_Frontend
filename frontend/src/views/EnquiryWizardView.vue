@@ -207,6 +207,7 @@ function persistEnquiry({ createIfMissing = false } = {}) {
   persistQueue = persistQueue.catch(() => {}).then(async () => {
     cancelPendingSave()
     if (isUnmounted || isLoggingOut) return null
+    if (submitComplete.value) return { id: enquiryId.value }
     if (enquiryId.value && !hasUnsavedChanges()) {
       return { id: enquiryId.value }
     }
@@ -282,21 +283,26 @@ async function restoreDraft(saved = readMinimalEnquiryDraft()) {
       enquiryId.value = String(record.id)
       Object.assign(form, record.formData || {})
       uploadedFiles.value = record.documents || []
-      currentStep.value = record.currentStep ?? 0
-      if (route.query.edit !== undefined) {
-        const editStepBySection = [0, 2, 3, 4, 5, 6, 7, 8]
-        currentStep.value = editStepBySection[Number(route.query.edit)] ?? 0
-      }
       submitComplete.value = record.status !== 'draft'
+      if (submitComplete.value) {
+        currentStep.value = 10
+        saveMessage.value = 'Enquiry submitted'
+      } else {
+        currentStep.value = record.currentStep ?? 0
+        if (route.query.edit !== undefined) {
+          const editStepBySection = [0, 2, 3, 4, 5, 6, 7, 8]
+          currentStep.value = editStepBySection[Number(route.query.edit)] ?? 0
+        }
+        saveMessage.value = 'Saved to your account'
+      }
       verifiedMobile.value = record.formData?.phoneVerified === true ? normalizeMobile(record.formData.mobile) : ''
       otpSent.value = false
       lastOtpMobile.value = ''
       markSnapshotSaved({
         formSnapshot: serializeFormSnapshot(),
-        step: record.currentStep ?? 0,
+        step: currentStep.value,
         documentsSnapshot: serializeDocumentsSnapshot(),
       })
-      saveMessage.value = 'Saved to your account'
       await nextTick()
       hydrating = false
     } catch (error) {
@@ -463,7 +469,9 @@ async function goToStep(index) {
 }
 
 async function saveAndExit() {
-  await persistEnquiry().catch(() => {})
+  if (!submitComplete.value) {
+    await persistEnquiry().catch(() => {})
+  }
   router.push({ name: 'CustomerDashboard' })
 }
 
@@ -497,6 +505,7 @@ function readFile(file) {
 }
 
 async function addDocuments(event) {
+  if (submitComplete.value) return
   formError.value = ''
   const selected = Array.from(event.target.files || [])
   event.target.value = ''
@@ -564,7 +573,7 @@ onBeforeUnmount(() => {
 <template>
   <PortalLayout context="Loan enquiry" home-to="/dashboard">
     <template #actions>
-      <button type="button" class="fc-btn fc-btn--secondary" @click="saveAndExit">Save and resume later</button>
+      <button v-if="!submitComplete" type="button" class="fc-btn fc-btn--secondary" @click="saveAndExit">Save and resume later</button>
       <RouterLink to="/dashboard" class="fc-btn fc-btn--secondary">My enquiries</RouterLink>
       <button type="button" class="fc-btn fc-btn--secondary" :disabled="loggingOut" @click="handleLogout">
         {{ loggingOut ? 'Logging out…' : 'Log out' }}
@@ -579,7 +588,7 @@ onBeforeUnmount(() => {
       </div>
       <ol class="fc-pstep-list enquiry-steps">
         <li v-for="(step, index) in steps" :key="step">
-          <button type="button" class="fc-pstep" :class="{ 'is-current': currentStep === index, 'is-done': currentStep > index || (currentStep === index && stepCompletion(index) === 1) }" :disabled="index > currentStep" @click="goToStep(index)">
+          <button type="button" class="fc-pstep" :class="{ 'is-current': currentStep === index, 'is-done': currentStep > index || (currentStep === index && stepCompletion(index) === 1) }" :disabled="index > currentStep || submitComplete" @click="goToStep(index)">
             <span class="fc-pstep__dot">{{ index + 1 }}</span><span class="fc-pstep__text"><span class="fc-pstep__title">{{ step }}</span></span>
           </button>
         </li>
@@ -645,11 +654,11 @@ onBeforeUnmount(() => {
         <div v-if="currentStep === 7" class="fc-empty-state"><strong>Upload supporting documents</strong><p>PDF, PNG, JPEG or WebP files · 5 MB total maximum</p><input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" multiple aria-label="Choose supporting documents" @change="addDocuments"><ul v-if="uploadedFiles.length"><li v-for="file in uploadedFiles" :key="file.name"><a :href="file.dataUrl" :download="file.name">{{ file.name }}</a> · {{ Math.ceil(file.size / 1024) }} KB</li></ul></div>
       </div>
       <div v-else class="fc-stack-m enquiry-step-content">
-        <div class="fc-card fc-card--soft fc-stack-s"><strong>{{ submitComplete ? 'Your enquiry has been submitted' : 'Your enquiry is ready to submit' }}</strong><p>{{ submitComplete ? 'Your application is now in your enquiries. You can return to it at any time.' : 'Review your loan request and contact details before sending it to a lending partner.' }}</p><p><b>{{ form.product }}</b> · ₹{{ form.amount }} lakh · {{ form.tenure }} years</p></div>
+        <div class="fc-card fc-card--soft fc-stack-s"><strong>{{ submitComplete ? 'Your enquiry has been submitted' : 'Your enquiry is ready to submit' }}</strong><p>{{ submitComplete ? 'Your application is now in your enquiries. Contact your advisor to change submitted details.' : 'Review your loan request and contact details before sending it to a lending partner.' }}</p><p><b>{{ form.product }}</b> · ₹{{ form.amount }} lakh · {{ form.tenure }} years</p></div>
       </div>
 
       <footer class="fc-form-foot enquiry-form-foot">
-        <button v-if="currentStep > 0" type="button" class="fc-btn fc-btn--secondary" @click="previousStep">Back</button>
+        <button v-if="currentStep > 0 && currentStep < 10 && !submitComplete" type="button" class="fc-btn fc-btn--secondary" @click="previousStep">Back</button>
         <span class="fc-note">Step {{ currentStep + 1 }} of {{ steps.length }}</span>
         <button type="button" class="fc-btn" :disabled="saving" @click="currentStep === 10 ? saveAndExit() : nextStep()">{{ currentStep === 0 ? step0Action.buttonLabel : currentStep === 1 ? step1State.buttonLabel : currentStep === 9 ? 'Submit enquiry' : currentStep === 10 ? 'Back to my enquiries' : 'Continue' }}</button>
       </footer>

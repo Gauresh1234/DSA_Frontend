@@ -5,6 +5,7 @@ import http from 'node:http'
 const {
   default: api,
   TOO_MANY_REQUESTS_MESSAGE,
+  addEnquiryDocuments,
   clearCsrfToken,
   createEnquiry,
   getApiErrorMessage,
@@ -192,6 +193,7 @@ test('full application flow via api.js uses well under 40 API calls', async (t) 
     await saveEnquiry(1, payload)
   }
   await submitEnquiry(1)
+  await addEnquiryDocuments(1, [{ name: 'extra.pdf', size: 512, dataUrl: 'data:application/pdf;base64,AAAA' }])
   await logoutCustomer()
 
   assert.equal(csrfCalls, 2) // 1 before login, 1 after login cleared token

@@ -207,6 +207,13 @@ export async function resendEnquiryMobileOtp(id) {
   return response.data
 }
 
+export async function addEnquiryDocuments(id, documents) {
+  const response = await api.post(`/enquiries/${encodeURIComponent(id)}/documents`, {
+    documents: Array.isArray(documents) ? documents : [documents],
+  })
+  return response.data.enquiry
+}
+
 export async function addEnquiryReply(id, message) {
   const response = await api.post(`/enquiries/${encodeURIComponent(id)}/replies`, { message })
   return response.data.enquiry
