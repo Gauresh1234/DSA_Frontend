@@ -1,5 +1,5 @@
-
 import { createRouter, createWebHistory } from 'vue-router'
+import { createCustomerAuthGuard } from './guards'
 
 const routes = [
   {
@@ -14,6 +14,7 @@ const routes = [
   {
     path: '/login',
     name: 'Login',
+    meta: { guestOnly: true },
     component: () => import('../views/LoginView.vue'),
   },
   {
@@ -34,16 +35,19 @@ const routes = [
   {
     path: '/dashboard',
     name: 'CustomerDashboard',
+    meta: { requiresCustomerAuth: true },
     component: () => import('../views/CustomerDashboardView.vue'),
   },
   {
     path: '/enquiries/new',
     name: 'NewEnquiry',
+    meta: { requiresCustomerAuth: true },
     component: () => import('../views/EnquiryWizardView.vue'),
   },
   {
     path: '/enquiries/:id',
     name: 'EnquiryDetails',
+    meta: { requiresCustomerAuth: true },
     component: () => import('../views/EnquiryDetailsView.vue'),
   },
   {
@@ -78,5 +82,7 @@ const router = createRouter({
     return { top: 0 }
   },
 })
+
+router.beforeEach(createCustomerAuthGuard())
 
 export default router

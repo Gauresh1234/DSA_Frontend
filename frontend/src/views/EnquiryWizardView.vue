@@ -307,6 +307,10 @@ async function restoreDraft(saved = readMinimalEnquiryDraft()) {
       hydrating = false
     } catch (error) {
       hydrating = false
+      if (error.response?.status === 401) {
+        router.replace({ name: 'Login', query: { redirect: route.fullPath } })
+        return
+      }
       saveError.value = getApiErrorMessage(error, 'Could not load this enquiry.')
     }
     return

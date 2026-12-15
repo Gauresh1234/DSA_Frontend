@@ -34,10 +34,22 @@ const api = axios.create({
 
 let cachedCsrfToken = null
 let csrfTokenPromise = null
+let cachedCustomerResponse = null
+let customerSessionPromise = null
 
 export function clearCsrfToken() {
   cachedCsrfToken = null
   csrfTokenPromise = null
+}
+
+export function setCachedCustomerSession(customer) {
+  cachedCustomerResponse = customer ? { success: true, customer } : null
+  customerSessionPromise = null
+}
+
+export function clearCustomerSessionCache() {
+  cachedCustomerResponse = null
+  customerSessionPromise = null
 }
 
 function setCsrfHeader(config, token) {
@@ -106,6 +118,10 @@ api.interceptors.response.use(
       return api.request(originalConfig)
     }
 
+    if (status === 401) {
+      clearCustomerSessionCache()
+    }
+
     if (status === 429) {
       if (!error.response.data || typeof error.response.data !== 'object') {
         error.response.data = {
@@ -149,6 +165,11 @@ export async function loginCustomer(data) {
   const response = await api.post('/auth/login', data)
   if (response.data?.success) {
     clearCsrfToken()
+    if (response.data.customer) {
+      setCachedCustomerSession(response.data.customer)
+    } else {
+      clearCustomerSessionCache()
+    }
   }
   return response.data
 }
@@ -173,15 +194,41 @@ export async function resetPassword(data) {
   const response = await api.post('/auth/reset-password', data)
   if (response.data?.success) {
     clearCsrfToken()
+    clearCustomerSessionCache()
   }
   return response.data
 }
 
 // Returns { success, customer } for the signed-in customer; 401 when the
-// session is missing or no longer valid.
-export async function getCurrentCustomer() {
-  const response = await api.get('/auth/me')
-  return response.data
+// session is missing or no longer valid. Result is cached in memory until
+// logout or any 401 response.
+export async function getCurrentCustomer({ forceRefresh = false } = {}) {
+  if (forceRefresh) {
+    cachedCustomerResponse = null
+  }
+  if (cachedCustomerResponse) {
+    return cachedCustomerResponse
+  }
+  if (!customerSessionPromise) {
+    customerSessionPromise = api
+      .get('/auth/me')
+      .then((response) => {
+        if (response.data?.success && response.data?.customer) {
+          cachedCustomerResponse = response.data
+        } else {
+          cachedCustomerResponse = null
+        }
+        return response.data
+      })
+      .catch((error) => {
+        cachedCustomerResponse = null
+        throw error
+      })
+      .finally(() => {
+        customerSessionPromise = null
+      })
+  }
+  return customerSessionPromise
 }
 
 export async function logoutCustomer() {
@@ -190,6 +237,7 @@ export async function logoutCustomer() {
     return response.data
   } finally {
     clearCsrfToken()
+    clearCustomerSessionCache()
   }
 }
 

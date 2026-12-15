@@ -1,4 +1,4 @@
-import { logoutCustomer } from './api.js'
+import { clearCustomerSessionCache, logoutCustomer } from './api.js'
 
 export const ENQUIRY_DRAFT_STORAGE_KEY = 'finconnect-enquiry-draft'
 export const REGISTRATION_EMAIL_STORAGE_KEY = 'finconnect-registration-email'
@@ -110,6 +110,7 @@ export async function logoutCustomerSession({
   }
 
   clearCustomerStorage()
+  clearCustomerSessionCache()
   if (router) {
     await router.replace({ name: 'Login' })
   }

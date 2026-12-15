@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, onMounted, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   CircleAlert,
   CircleCheck,
@@ -12,7 +12,9 @@ import {
 
 import AuthShell from '@/components/AuthShell.vue'
 import { loginCustomer } from '@/services/api'
+import { sanitizeRedirectPath } from '@/router/guards'
 
+const route = useRoute()
 const router = useRouter()
 
 // The backend session cookie has a fixed lifetime, so "Remember me"
@@ -158,7 +160,7 @@ async function handleLogin() {
 
       // The session cookie is managed by the backend.
       setTimeout(() => {
-        router.push('/dashboard')
+        router.push(sanitizeRedirectPath(route.query.redirect))
       }, REDIRECT_DELAY_MS)
     } else {
       errorMessage.value = response.message || 'Unable to log in.'

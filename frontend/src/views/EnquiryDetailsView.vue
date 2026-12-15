@@ -64,7 +64,7 @@ async function loadEnquiry() {
     enquiry.value = await getEnquiry(enquiryId.value)
   } catch (error) {
     if (error.response?.status === 401) {
-      router.replace({ name: 'Login' })
+      router.replace({ name: 'Login', query: { redirect: route.fullPath } })
       return
     }
     loadError.value = getApiErrorMessage(error, 'Could not load this enquiry.')
@@ -92,6 +92,10 @@ async function sendReply() {
     replySent.value = true
     reply.value = ''
   } catch (error) {
+    if (error.response?.status === 401) {
+      router.replace({ name: 'Login', query: { redirect: route.fullPath } })
+      return
+    }
     actionError.value = getApiErrorMessage(error, 'Could not send your reply.')
   } finally {
     sendingReply.value = false
@@ -127,6 +131,10 @@ async function uploadDocument(event) {
     enquiry.value = await addEnquiryDocuments(enquiryId.value, [document])
     uploadSuccess.value = `${file.name} uploaded.`
   } catch (error) {
+    if (error.response?.status === 401) {
+      router.replace({ name: 'Login', query: { redirect: route.fullPath } })
+      return
+    }
     actionError.value = getApiErrorMessage(error, error.message || 'Could not upload this document.')
   } finally {
     uploadingDoc.value = false

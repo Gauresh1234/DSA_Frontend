@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   AtSign,
   Calculator,
@@ -23,6 +23,7 @@ import { getApiErrorMessage, getCurrentCustomer, getEnquiries } from '@/services
 import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
 import { logoutCustomerSession } from '@/services/session'
 
+const route = useRoute()
 const router = useRouter()
 
 const NAV = [
@@ -92,14 +93,14 @@ async function loadCustomer() {
     const response = await getCurrentCustomer()
 
     if (!response.success || !response.customer) {
-      router.replace({ name: 'Login' })
+      router.replace({ name: 'Login', query: { redirect: route.fullPath } })
       return
     }
 
     customer.value = response.customer
   } catch (error) {
     if (error.response?.status === 401) {
-      router.replace({ name: 'Login' })
+      router.replace({ name: 'Login', query: { redirect: route.fullPath } })
       return
     }
 
