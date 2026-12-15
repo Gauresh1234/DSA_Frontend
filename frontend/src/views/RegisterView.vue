@@ -97,7 +97,9 @@ const showConfirmPassword = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
 const questionsError = ref('')
+const questionsBackendUnavailable = ref(false)
 const captchaError = ref('')
+const captchaBackendUnavailable = ref(false)
 const registeredCustomerId = ref(null)
 
 const showPopup = ref(false)
@@ -337,6 +339,7 @@ function handlePopupAction() {
 async function loadSecurityQuestions() {
   questionsLoading.value = true
   questionsError.value = ''
+  questionsBackendUnavailable.value = false
 
   try {
     const response = await getSecurityQuestions()
@@ -351,9 +354,8 @@ async function loadSecurityQuestions() {
       questionsError.value = response.message || 'Unable to load security questions.'
     }
   } catch (error) {
-    questionsError.value =
-      error.response?.data?.message ||
-      'Unable to load security questions.'
+    questionsBackendUnavailable.value = error?.code === 'BACKEND_NOT_AVAILABLE'
+    questionsError.value = getApiErrorMessage(error, 'Unable to load security questions.')
   } finally {
     questionsLoading.value = false
   }
@@ -389,6 +391,7 @@ async function refreshCaptcha() {
 
   captchaLoading.value = true
   captchaError.value = ''
+  captchaBackendUnavailable.value = false
   form.captchaAnswer = ''
 
   try {
@@ -415,9 +418,11 @@ async function refreshCaptcha() {
   } catch (error) {
     captchaId.value = ''
     captchaImage.value = ''
-    captchaError.value =
-      error.response?.data?.message ||
+    captchaBackendUnavailable.value = error?.code === 'BACKEND_NOT_AVAILABLE'
+    captchaError.value = getApiErrorMessage(
+      error,
       'Unable to load CAPTCHA. Check your connection and try again.'
+    )
   } finally {
     captchaLoading.value = false
   }
@@ -555,9 +560,15 @@ function handleRegistrationError(error) {
   const message = data.message
 
   if (!error.response) {
-    errorMessage.value =
+    errorMessage.value = getApiErrorMessage(
+      error,
       'We could not reach FinConnect. Check your internet connection and try again.'
-    openPopup('Connection problem', errorMessage.value, 'error')
+    )
+    openPopup(
+      error?.code === 'BACKEND_NOT_AVAILABLE' ? 'Not available yet' : 'Connection problem',
+      errorMessage.value,
+      'error'
+    )
     return false
   }
 
@@ -1007,7 +1018,7 @@ onMounted(() => {
             <CircleAlert :size="18" aria-hidden="true" />
             <div>
               <p>{{ questionsError }}</p>
-              <button type="button" class="fc-link" @click="loadSecurityQuestions">Try again</button>
+              <button v-if="!questionsBackendUnavailable" type="button" class="fc-link" @click="loadSecurityQuestions">Try again</button>
             </div>
           </div>
 
@@ -1143,6 +1154,7 @@ onMounted(() => {
                 </span>
               </div>
               <button
+                v-if="!captchaBackendUnavailable"
                 type="button"
                 class="fc-btn fc-btn--secondary"
                 :disabled="captchaLoading"

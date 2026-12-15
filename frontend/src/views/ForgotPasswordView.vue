@@ -15,6 +15,7 @@ import AuthShell from '@/components/AuthShell.vue'
 import OtpInput from '@/components/auth/OtpInput.vue'
 import PasswordStrength from '@/components/auth/PasswordStrength.vue'
 import {
+  getApiErrorMessage,
   requestPasswordReset,
   verifyPasswordResetOtp,
   resetPassword,
@@ -113,10 +114,12 @@ function shake() {
 
 function describeError(error, fallback) {
   const status = error.response?.status
-  const message = error.response?.data?.message
 
   if (!error.response) {
-    return 'We could not reach FinConnect. Check your internet connection and try again.'
+    return getApiErrorMessage(
+      error,
+      'We could not reach FinConnect. Check your internet connection and try again.'
+    )
   }
 
   if (status === 403) {
@@ -125,14 +128,17 @@ function describeError(error, fallback) {
   }
 
   if (status === 429) {
-    return message || 'Too many password-reset attempts. Please wait a few minutes and try again.'
+    return getApiErrorMessage(
+      error,
+      'Too many password-reset attempts. Please wait a few minutes and try again.'
+    )
   }
 
   if (status >= 500) {
     return 'Something went wrong on our side. Please try again in a moment.'
   }
 
-  return message || fallback
+  return getApiErrorMessage(error, fallback)
 }
 
 async function focusField(fieldRef) {
@@ -297,8 +303,10 @@ async function handleVerifyOtp() {
     await focusField(passwordInput)
   } catch (error) {
     if (error.response?.status === 400) {
-      fieldErrors.otp =
-        error.response.data?.message || 'Invalid or expired verification code.'
+      fieldErrors.otp = getApiErrorMessage(
+        error,
+        'Invalid or expired verification code.'
+      )
       otp.value = ''
       loading.value = false
       shake()

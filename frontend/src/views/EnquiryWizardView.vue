@@ -533,7 +533,7 @@ async function addDocuments(event) {
       scheduleSave()
     }
   } catch (error) {
-    formError.value = error.message || 'The selected files could not be attached.'
+    formError.value = getApiErrorMessage(error, error.message || 'The selected files could not be attached.')
   }
 }
 

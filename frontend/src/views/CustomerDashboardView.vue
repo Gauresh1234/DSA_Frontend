@@ -104,9 +104,12 @@ async function loadCustomer() {
       return
     }
 
-    loadError.value = !error.response
-      ? 'We could not reach FinConnect. Check your connection and try again.'
-      : getApiErrorMessage(error, 'Unable to load your account right now.')
+    loadError.value = getApiErrorMessage(
+      error,
+      !error.response
+        ? 'We could not reach FinConnect. Check your connection and try again.'
+        : 'Unable to load your account right now.'
+    )
     return
   } finally {
     loading.value = false
