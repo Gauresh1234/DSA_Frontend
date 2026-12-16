@@ -50,5 +50,5 @@ test('BackendNotAvailableError preserves its specific message through getApiErro
   }
 
   assert.match(dashboardSrc, /loadError\.value\s*=\s*getApiErrorMessage\(/)
-  assert.match(dashboardSrc, /enquiryError\.value\s*=\s*error\.response\?\.status\s*===\s*404[\s\S]*getApiErrorMessage\(error/)
+  assert.match(dashboardSrc, /enquiryError\.value\s*=\s*getApiErrorMessage\(\s*error/)
 })

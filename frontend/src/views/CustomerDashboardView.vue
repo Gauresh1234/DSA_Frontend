@@ -3,10 +3,10 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } 
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeftRight,
-  AtSign,
   Building2,
   Calculator,
   CircleAlert,
+  CircleCheck,
   CircleHelp,
   FileText,
   Hammer,
@@ -24,8 +24,15 @@ import {
 
 import FinConnectLogo from '@/components/auth/FinConnectLogo.vue'
 import { LOAN_TYPES, LOAN_TYPE_SUMMARIES } from '@/config/loanCatalog'
-import { getApiErrorMessage, getCurrentCustomer, getEnquiries } from '@/services/api'
-import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
+import { getApiErrorMessage, getCurrentCustomer, getEnquiries, requestPasswordReset } from '@/services/api'
+import {
+  ENQUIRY_TRACKER_STAGES,
+  computeEnquiryKpis,
+  getStageBadgeVariant,
+  getStageLabel,
+  getStageTrackerIndex,
+  isOutcomeStage,
+} from '@/services/enquiryStages'
 import { logoutCustomerSession } from '@/services/session'
 
 const route = useRoute()
@@ -46,12 +53,14 @@ const enquiryError = ref('')
 const loggingOut = ref(false)
 const logoutError = ref('')
 const enquiries = ref([])
-const ENQUIRY_STEPS = ['Loan need', 'Verify and consent', 'About you', 'PAN details', 'Work and income', 'Property', 'Co-applicants', 'Documents', 'Eligibility and lender', 'Review and submit']
+const resetSending = ref(false)
+const resetRequestMessage = ref('')
+const resetRequestError = ref('')
 
 let observer = null
 
 /* ------------------------------------------------------------------
- * Customer profile (real data from /auth/me)
+ * Customer profile (from customer_portal.me)
  * ------------------------------------------------------------------ */
 
 const today = new Intl.DateTimeFormat('en-IN', {
@@ -62,25 +71,20 @@ const today = new Intl.DateTimeFormat('en-IN', {
 }).format(new Date())
 
 const fullName = computed(() =>
-  customer.value ? `${customer.value.firstName} ${customer.value.lastName}`.trim() : ''
+  customer.value ? `${customer.value.firstName || ''} ${customer.value.lastName || ''}`.trim() : ''
 )
 
 const dashboardKpis = computed(() => {
-  const records = enquiries.value
-  const requestedAmount = records.reduce((total, item) => {
-    const amountInLakhs = Number(item.formData?.amount) || 0
-    return total + amountInLakhs * 100_000
-  }, 0)
-
+  const summary = computeEnquiryKpis(enquiries.value)
   return [
-    { label: 'My enquiries', value: records.length },
-    { label: 'In progress', value: records.filter(item => item.status !== 'disbursed').length },
-    { label: 'Disbursed', value: records.filter(item => item.status === 'disbursed').length },
-    { label: 'Requested amount', value: formatRupees(requestedAmount) },
+    { label: 'My enquiries', value: summary.total },
+    { label: 'Action needed', value: summary.actionNeeded },
+    { label: 'Disbursed', value: summary.disbursed },
+    { label: 'Requested amount', value: formatRupees(summary.requestedAmount) },
   ]
 })
 
-const enquiriesWithLender = computed(() => enquiries.value.filter(item => item.status === 'with_lender'))
+const actionNeededEnquiries = computed(() => enquiries.value.filter(item => Boolean(item.action_needed)))
 
 const initials = computed(() => {
   if (!customer.value) return ''
@@ -121,12 +125,14 @@ async function loadCustomer() {
   }
 
   try {
-    enquiries.value = await getEnquiries()
+    const response = await getEnquiries()
+    enquiries.value = Array.isArray(response?.items) ? response.items : []
   } catch (error) {
     enquiries.value = []
-    enquiryError.value = error.response?.status === 404
-      ? 'The backend on port 5000 is still running without the enquiry routes. Restart it from the updated backend folder, then retry.'
-      : getApiErrorMessage(error, 'We could not load your enquiries. Retry when the backend is available.')
+    enquiryError.value = getApiErrorMessage(
+      error,
+      'We could not load your enquiries. Retry when the backend is available.'
+    )
   }
 
   if (customer.value) {
@@ -297,12 +303,46 @@ function formatEnquiryDate(value) {
   return value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value)) : 'just now'
 }
 
-function startEnquiry(resume = false, id = '') {
-  router.push({ name: 'NewEnquiry', query: resume && id ? { resume: '1', id: String(id) } : resume ? { resume: '1' } : {} })
+function startEnquiry() {
+  router.push({ name: 'NewEnquiry' })
 }
 
 function viewEnquiry(id) {
   router.push({ name: 'EnquiryDetails', params: { id } })
+}
+
+function stageChipClass(item) {
+  return `fc-chip--${getStageBadgeVariant(item)}`
+}
+
+async function handleChangePassword() {
+  if (resetSending.value) return
+  const email = customer.value?.email
+  if (!email) {
+    router.push({ name: 'ForgotPassword' })
+    return
+  }
+
+  resetSending.value = true
+  resetRequestMessage.value = ''
+  resetRequestError.value = ''
+
+  try {
+    const response = await requestPasswordReset({ email })
+    if (response?.success === false) {
+      resetRequestError.value = response.message || 'Unable to send password reset instructions.'
+      return
+    }
+    resetRequestMessage.value =
+      response?.message || 'Password reset instructions have been sent to your email.'
+  } catch (error) {
+    resetRequestError.value = getApiErrorMessage(
+      error,
+      'Unable to send password reset instructions right now.'
+    )
+  } finally {
+    resetSending.value = false
+  }
 }
 
 function startEnquiryWithEstimate() {
@@ -312,8 +352,8 @@ function startEnquiryWithEstimate() {
   router.push({ name: 'NewEnquiry', query })
 }
 
-function enquiryStatusLabel(status) {
-  return String(status || 'draft').replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase())
+function stageBadgeFallback(stage) {
+  return String(stage || 'received').replaceAll('_', ' ')
 }
 
 onMounted(loadCustomer)
@@ -371,7 +411,7 @@ onBeforeUnmount(() => {
           <span class="db-avatar" aria-hidden="true">{{ initials }}</span>
           <span class="db-top__name">
             <strong>{{ fullName }}</strong>
-            <small>@{{ customer.username }}</small>
+            <small>{{ customer.email }}</small>
           </span>
           <button type="button" class="fc-btn fc-btn--secondary" :disabled="loggingOut" @click="handleLogout">
             <LoaderCircle v-if="loggingOut" class="fc-spin" :size="16" aria-hidden="true" />
@@ -435,43 +475,46 @@ onBeforeUnmount(() => {
               </div>
               <button type="button" class="fc-btn" @click="startEnquiry()">+ New enquiry</button>
             </div>
-            <div v-if="enquiriesWithLender.length" class="db-attention">
+            <div v-if="actionNeededEnquiries.length" class="db-attention">
               <div>
-                <strong>Enquiries with a lender</strong>
-                <p>{{ enquiriesWithLender.length }} {{ enquiriesWithLender.length === 1 ? 'enquiry is' : 'enquiries are' }} being reviewed by a lender.</p>
+                <strong>Action needed</strong>
+                <p>{{ actionNeededEnquiries.length }} {{ actionNeededEnquiries.length === 1 ? 'enquiry requires' : 'enquiries require' }} your attention.</p>
               </div>
-              <button type="button" class="fc-btn fc-btn--secondary" @click="viewEnquiry(enquiriesWithLender[0].id)">View enquiry</button>
+              <button type="button" class="fc-btn fc-btn--secondary" @click="viewEnquiry(actionNeededEnquiries[0].id)">View enquiry</button>
             </div>
             <div v-if="!enquiries.length" class="db-empty">
               <span class="db-empty__icon"><FileText :size="24" aria-hidden="true" /></span>
               <strong>No enquiries yet</strong>
-              <p>Start an enquiry and your saved progress and lender updates will appear here.</p>
+              <p>Start an enquiry and your submissions and stage updates will appear here.</p>
               <button type="button" class="fc-btn" @click="startEnquiry()">+ New enquiry</button>
             </div>
             <article v-for="item in enquiries" :key="item.id" class="db-enquiry-card">
               <div class="db-enquiry-card__top">
                 <div>
-                  <h3>{{ item.product }} · ₹{{ item.formData?.amount || '0' }} lakh</h3>
-                  <p>{{ item.enquiryCode }} · started {{ formatEnquiryDate(item.createdAt) }} · updated {{ formatEnquiryDate(item.updatedAt) }}</p>
+                  <h3>{{ item.loan_type }} · {{ formatRupees(item.amount) }}</h3>
+                  <p>
+                    {{ item.reference || item.id }}<template v-if="item.loan_purpose"> · {{ item.loan_purpose }}</template> · started {{ formatEnquiryDate(item.created) }} · updated {{ formatEnquiryDate(item.updated) }}
+                  </p>
                 </div>
-                <span class="db-status" :class="{ 'is-draft': item.status === 'draft' }">{{ enquiryStatusLabel(item.status) }}</span>
+                <div class="fc-row-wrap">
+                  <span v-if="item.action_needed" class="fc-chip fc-chip--wait">Action needed</span>
+                  <span class="fc-chip" :class="stageChipClass(item)">{{ getStageLabel(item) || stageBadgeFallback(item.stage) }}</span>
+                </div>
               </div>
-              <template v-if="item.status === 'draft'">
-                <p class="db-enquiry-card__step">Step {{ item.currentStep + 1 }} of 10 · next: {{ ENQUIRY_STEPS[item.currentStep] || 'Review and submit' }}</p>
-                <div class="fc-progress" role="progressbar" :aria-valuenow="getEnquiryProgress(item)" aria-valuemin="0" aria-valuemax="100"><span :style="{ width: `${getEnquiryProgress(item)}%` }"></span></div>
-                <div class="fc-row-wrap db-enquiry-card__actions">
-                  <button type="button" class="fc-btn" @click="startEnquiry(true, item.id)">Continue where you left off</button>
-                  <button type="button" class="fc-btn fc-btn--secondary" @click="viewEnquiry(item.id)">View details</button>
+              <div v-if="!isOutcomeStage(item.stage)" class="db-stage-track" aria-label="Enquiry stage">
+                <div
+                  v-for="(stage, index) in ENQUIRY_TRACKER_STAGES"
+                  :key="stage.key"
+                  :class="{
+                    'is-done': index < getStageTrackerIndex(item.stage),
+                    'is-current': index === getStageTrackerIndex(item.stage),
+                  }"
+                >
+                  <span></span><small>{{ stage.label }}</small>
                 </div>
-              </template>
-              <template v-else>
-                <div class="db-stage-track" aria-label="Application status">
-                  <div v-for="(stage, index) in ['Submitted', 'Documents verified', 'With lender', 'Sanctioned', 'Disbursed']" :key="stage" :class="{ 'is-done': index < getEnquiryStage(item.status), 'is-current': index === getEnquiryStage(item.status) }">
-                    <span></span><small>{{ stage }}</small>
-                  </div>
-                </div>
-                <button type="button" class="fc-btn db-enquiry-card__actions" @click="viewEnquiry(item.id)">View and update</button>
-              </template>
+              </div>
+              <p v-else class="fc-note">Outcome: {{ getStageLabel(item) }}</p>
+              <button type="button" class="fc-btn fc-btn--secondary db-enquiry-card__actions" @click="viewEnquiry(item.id)">View details</button>
             </article>
           </section>
 
@@ -614,24 +657,27 @@ onBeforeUnmount(() => {
                 <span class="fc-row__value">{{ fullName }}</span>
               </div>
               <div class="fc-row">
-                <span class="db-row-label"><AtSign :size="16" aria-hidden="true" />Username</span>
-                <span class="fc-row__value">@{{ customer.username }}</span>
-              </div>
-              <div class="fc-row">
                 <span class="db-row-label"><Mail :size="16" aria-hidden="true" />Email</span>
-                <span class="fc-row-wrap">
-                  <span class="fc-row__value">{{ customer.email }}</span>
-                  <span v-if="customer.status === 'active'" class="fc-chip fc-chip--ok">Verified</span>
-                </span>
+                <span class="fc-row__value">{{ customer.email }}</span>
               </div>
               <div class="fc-row">
                 <span class="db-row-label"><Phone :size="16" aria-hidden="true" />Mobile</span>
-                <span class="fc-row__value">{{ customer.phoneNumber || 'Not provided' }}</span>
+                <span class="fc-row__value">{{ customer.mobile || 'Not provided' }}</span>
               </div>
               <div class="fc-row">
                 <span class="db-row-label"><KeyRound :size="16" aria-hidden="true" />Password</span>
-                <RouterLink to="/forgot-password" class="fc-link">Change password</RouterLink>
+                <button type="button" class="fc-link" :disabled="resetSending" @click="handleChangePassword">
+                  {{ resetSending ? 'Sending reset link…' : 'Change password' }}
+                </button>
               </div>
+            </div>
+            <div v-if="resetRequestMessage" class="fc-alert fc-alert--success" role="status">
+              <CircleCheck :size="18" aria-hidden="true" />
+              <p>{{ resetRequestMessage }}</p>
+            </div>
+            <div v-else-if="resetRequestError" class="fc-alert fc-alert--error" role="alert">
+              <CircleAlert :size="18" aria-hidden="true" />
+              <p>{{ resetRequestError }}</p>
             </div>
             <p class="fc-note">To change your name, email or mobile number, contact FinConnect support.</p>
           </section>
@@ -1122,7 +1168,7 @@ onBeforeUnmount(() => {
 .db-status.is-draft { color: var(--fc-amber-ink); background: var(--fc-amber-soft); }
 .db-enquiry-card__actions { align-self: flex-start; margin-top: 0; }
 
-.db-stage-track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.db-stage-track { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .db-stage-track > div { min-width: 0; }
 .db-stage-track span { display: block; height: 6px; border-radius: 99px; background: var(--fc-line); }
 .db-stage-track .is-done span { background: var(--fc-green); }
@@ -1416,7 +1462,8 @@ onBeforeUnmount(() => {
   .db-enquiries__heading,
   .db-enquiry-card__top { align-items: stretch; flex-direction: column; }
 
-  .db-stage-track small { font-size: 10px; }
+  .db-stage-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .db-stage-track small { font-size: 11px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
