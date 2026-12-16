@@ -292,6 +292,18 @@ export function createFrappeAdapter({
 
     const me = await getCurrentCustomer({ forceRefresh: true })
     if (!me.success || !me.customer) {
+      // Best-effort cleanup so a staff or non-portal login does not leave a
+      // half-authenticated Frappe session active in browser cookies.
+      try {
+        await frappeFetch('/api/method/logout', {
+          method: 'POST',
+          skipCsrf: true,
+          body: {},
+          feature: 'Logout',
+        })
+      } catch {
+        // Ignore cleanup failures; portal access is still refused below.
+      }
       clearCsrfToken()
       clearCustomerSessionCache()
       return {

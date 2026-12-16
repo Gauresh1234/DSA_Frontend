@@ -305,6 +305,34 @@ test('frappeAdapter handles fail-closed me shapes, _server_messages HTML strippi
     err => err.response?.status === 401 && err.response?.data?.message === 'Invalid login credentials'
   )
 
+  // Staff/non-portal login where me refuses access: best-effort logout so no half session stays active
+  const halfSessionCalls = []
+  const staffAdapter = createFrappeAdapter({
+    fetchImpl: async (url, init) => {
+      halfSessionCalls.push({ url, method: init.method })
+      if (url.endsWith('/api/method/login')) {
+        return new Response(JSON.stringify({ message: 'Logged In' }), { status: 200 })
+      }
+      if (url.endsWith('customer_portal.me')) {
+        return new Response(JSON.stringify({ message: 'Not permitted' }), { status: 403 })
+      }
+      if (url.endsWith('/api/method/logout')) {
+        return new Response(JSON.stringify({}), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+  const staffLogin = await staffAdapter.loginCustomer({ identifier: 'staff@example.com', password: 'pw' })
+  assert.deepEqual(staffLogin, {
+    success: false,
+    message: 'This account does not have customer portal access.',
+  })
+  assert.equal(
+    halfSessionCalls.some(call => call.url.endsWith('/api/method/logout') && call.method === 'POST'),
+    true,
+    'Expected best-effort POST /api/method/logout when me refuses access'
+  )
+
   // 417 missing method -> BackendNotAvailableError
   const missingMethodAdapter = createFrappeAdapter({
     fetchImpl: async () => new Response(
