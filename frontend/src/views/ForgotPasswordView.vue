@@ -216,7 +216,7 @@ onMounted(() => {
               autocapitalize="none"
               spellcheck="false"
               maxlength="254"
-              placeholder="name@example.com"
+              placeholder="john.doe@example.com"
               :aria-invalid="emailError ? 'true' : 'false'"
               :aria-describedby="emailError ? 'email-error' : undefined"
               @input="emailError = ''"

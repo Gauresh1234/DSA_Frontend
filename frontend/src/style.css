@@ -448,7 +448,8 @@
   }
 
   .fc-input::placeholder {
-    color: #8A909C;
+    color: #B4B9C4;
+    opacity: 1;
   }
 
   .fc-input:focus {
