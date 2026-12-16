@@ -88,7 +88,6 @@ const shortcuts = [
   { to: '/register', label: 'Create an account' },
   { to: '/login', label: 'Log in' },
   { to: '/forgot-password', label: 'Reset password' },
-  { to: '/verify-registration-otp', label: 'Verify email' },
 ]
 
 const pageKey = computed(() => (PAGES[route.meta.page] ? route.meta.page : 'terms'))

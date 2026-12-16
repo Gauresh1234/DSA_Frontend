@@ -30,8 +30,8 @@ const year = new Date().getFullYear()
 // Each card links to the page that delivers that feature.
 const features = [
   { to: '/login', title: 'Secure sign-in', text: 'Protected sessions', icon: ShieldCheck, color: '#2F6FEB' },
-  { to: '/verify-registration-otp', title: 'Verified accounts', text: 'Email one-time code', icon: MailCheck, color: '#0E9F77' },
-  { to: '/forgot-password', title: 'Guided recovery', text: 'Reset in 3 steps', icon: KeyRound, color: '#D9A323' },
+  { to: '/register', title: 'Verified accounts', text: 'Email verification link', icon: MailCheck, color: '#0E9F77' },
+  { to: '/forgot-password', title: 'Account recovery', text: 'Reset link by email', icon: KeyRound, color: '#D9A323' },
 ]
 </script>
 

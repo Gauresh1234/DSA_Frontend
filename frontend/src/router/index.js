@@ -23,9 +23,9 @@ const routes = [
     component: () => import('../views/ForgotPasswordView.vue'),
   },
   {
-    path: '/verify-registration-otp',
-    name: 'VerifyRegistrationOtp',
-    component: () => import('../views/VerifyRegistrationOtpView.vue'),
+    path: '/check-email',
+    name: 'CheckEmail',
+    component: () => import('../views/CheckEmailView.vue'),
   },
   {
     path: '/dashboards',

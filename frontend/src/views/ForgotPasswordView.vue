@@ -13,14 +13,12 @@ import {
 
 import AuthShell from '@/components/AuthShell.vue'
 import OtpInput from '@/components/auth/OtpInput.vue'
-import PasswordStrength from '@/components/auth/PasswordStrength.vue'
 import {
   getApiErrorMessage,
   requestPasswordReset,
   verifyPasswordResetOtp,
   resetPassword,
 } from '@/services/api'
-import { validatePasswordStrength } from '@/services/passwordValidation'
 
 const router = useRouter()
 
@@ -328,11 +326,10 @@ function validatePassword() {
   fieldErrors.newPassword = ''
   fieldErrors.confirmPassword = ''
 
-  const passwordError = validatePasswordStrength(newPassword.value, {
-    emptyMessage: 'Enter a new password.',
-  })
-  if (passwordError) {
-    fieldErrors.newPassword = passwordError
+  if (!newPassword.value) {
+    fieldErrors.newPassword = 'Enter a new password.'
+  } else if (newPassword.value.length < 12) {
+    fieldErrors.newPassword = 'Password must contain at least 12 characters.'
   }
 
   if (!confirmPassword.value) {
@@ -689,8 +686,6 @@ onBeforeUnmount(() => {
                 <CircleCheck :size="14" aria-hidden="true" />Passwords match.
               </p>
             </div>
-
-            <PasswordStrength id="password-strength" class="fc-span-all" :password="newPassword" />
           </div>
 
           <div class="fc-form-foot">
