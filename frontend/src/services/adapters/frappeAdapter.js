@@ -1,12 +1,7 @@
 import { BackendNotAvailableError } from './errors.js'
 
-function readCsrfCookie(cookieHeader) {
-  const source = typeof cookieHeader === 'string'
-    ? cookieHeader
-    : (typeof document !== 'undefined' ? document.cookie : '')
-  const match = String(source || '').match(/(?:^|;\s*)csrf_token=([^;]+)/)
-  return match ? decodeURIComponent(match[1]) : ''
-}
+export const PORTAL_METHOD_PREFIX = '/api/method/dsa_loan.dsa_loan_portal.customer_portal.'
+const TOO_MANY_REQUESTS_MESSAGE = 'Too many requests, please wait a few minutes.'
 
 function defaultSiteUrl(env = import.meta.env) {
   const configured = typeof env?.VITE_FRAPPE_SITE_URL === 'string'
@@ -19,7 +14,60 @@ function defaultSiteUrl(env = import.meta.env) {
   return ''
 }
 
-function buildHttpError(status, message, data) {
+function stripHtml(value) {
+  return String(value ?? '')
+    .replace(/<(?:br|\/p|\/div|\/li|p|div|li)\b[^>]*>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, '\'')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function parseServerMessages(raw) {
+  if (!raw || typeof raw !== 'string') return ''
+  try {
+    const outer = JSON.parse(raw)
+    if (!Array.isArray(outer)) {
+      return stripHtml(typeof outer === 'object' && outer?.message ? outer.message : raw)
+    }
+    const parts = outer.map((entry) => {
+      if (typeof entry === 'string') {
+        try {
+          const parsed = JSON.parse(entry)
+          return stripHtml(parsed?.message ?? parsed ?? entry)
+        } catch {
+          return stripHtml(entry)
+        }
+      }
+      if (entry && typeof entry === 'object') {
+        return stripHtml(entry.message ?? entry.msg ?? '')
+      }
+      return ''
+    }).filter(Boolean)
+    return parts.join(' ').trim()
+  } catch {
+    return stripHtml(raw)
+  }
+}
+
+function extractFrappeErrorMessage(status, payload) {
+  const fromServerMessages = parseServerMessages(payload?._server_messages)
+  if (fromServerMessages) return fromServerMessages
+  if (typeof payload?.message === 'string' && payload.message.trim()) {
+    const cleaned = stripHtml(payload.message)
+    if (cleaned) return cleaned
+  }
+  if (status === 401) return 'Invalid login credentials'
+  if (status === 429) return TOO_MANY_REQUESTS_MESSAGE
+  return `Frappe returned ${status}.`
+}
+
+function buildHttpError(status, message, data = {}, extra = {}) {
   const err = new Error(message)
   err.response = {
     status,
@@ -27,37 +75,35 @@ function buildHttpError(status, message, data) {
       success: false,
       message,
       ...(data && typeof data === 'object' ? data : {}),
+      message,
     },
   }
+  Object.assign(err, extra)
   return err
 }
 
-function buildCustomerFromUser(userId, fullName = '') {
-  const cleanId = String(userId || '').trim()
-  const display = String(fullName || '').trim()
-  const parts = display ? display.split(/\s+/) : [cleanId.split('@')[0] || 'User']
+function mapUserToCustomer(msg) {
+  const email = String(msg?.email || '').trim()
   return {
-    id: cleanId,
-    email: cleanId.includes('@') ? cleanId : '',
-    username: cleanId,
-    firstName: parts[0] || '',
-    lastName: parts.slice(1).join(' '),
-  }
-}
-
-function missingMethod(feature, methodName) {
-  return async () => {
-    throw new BackendNotAvailableError(feature, methodName)
+    id: email,
+    email,
+    firstName: String(msg?.first_name || ''),
+    lastName: String(msg?.last_name || ''),
+    mobile: String(msg?.mobile || ''),
   }
 }
 
 export function createFrappeAdapter({
   siteUrl,
   fetchImpl,
-  getCookie,
 } = {}) {
+  let csrfToken = ''
   let cachedCustomerResponse = null
   let customerSessionPromise = null
+
+  function clearCsrfToken() {
+    csrfToken = ''
+  }
 
   function clearCustomerSessionCache() {
     cachedCustomerResponse = null
@@ -69,24 +115,24 @@ export function createFrappeAdapter({
     customerSessionPromise = null
   }
 
-  function clearCsrfToken() {
-    // Frappe manages CSRF via its csrf_token cookie.
-  }
-
-  async function getCsrfToken() {
-    return readCsrfCookie(typeof getCookie === 'function' ? getCookie() : undefined)
-  }
-
-  async function frappeFetch(path, { method = 'GET', body } = {}) {
+  async function frappeFetch(
+    path,
+    {
+      method = 'GET',
+      body,
+      skipCsrf = false,
+      feature = path,
+      _csrfRetried = false,
+    } = {}
+  ) {
     const resolvedBase = (siteUrl !== undefined ? siteUrl : defaultSiteUrl()).replace(/\/+$/, '')
     const url = `${resolvedBase}${path.startsWith('/') ? path : `/${path}`}`
     const headers = { Accept: 'application/json' }
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json'
     }
-    const csrf = await getCsrfToken()
-    if (method !== 'GET' && csrf) {
-      headers['X-Frappe-CSRF-Token'] = csrf
+    if (method === 'POST' && !skipCsrf && csrfToken) {
+      headers['X-Frappe-CSRF-Token'] = csrfToken
     }
 
     const caller = fetchImpl || globalThis.fetch
@@ -107,54 +153,75 @@ export function createFrappeAdapter({
     }
 
     if (!response.ok) {
+      if (response.status === 403 && method === 'POST' && !skipCsrf && !_csrfRetried) {
+        const refreshed = await getCurrentCustomer({ forceRefresh: true })
+        if (refreshed.success && csrfToken) {
+          return frappeFetch(path, {
+            method,
+            body,
+            skipCsrf,
+            feature,
+            _csrfRetried: true,
+          })
+        }
+      }
+
       if (response.status === 401 || response.status === 403) {
+        clearCsrfToken()
         clearCustomerSessionCache()
       }
-      const message =
-        payload?.message ||
-        payload?._server_messages ||
-        (response.status === 401 ? 'Invalid credentials or session expired.' : `Frappe returned ${response.status}.`)
-      throw buildHttpError(response.status, String(message), payload)
+
+      const rawText = [
+        typeof payload?.message === 'string' ? payload.message : '',
+        payload?._server_messages,
+        payload?.exception,
+        payload?.exc,
+      ].filter(Boolean).join(' ')
+
+      if (response.status === 417 && /Failed to get method for command/i.test(rawText)) {
+        const unavailableErr = new BackendNotAvailableError(feature, stripHtml(rawText))
+        unavailableErr.response = {
+          status: 417,
+          data: { success: false, message: unavailableErr.message },
+        }
+        throw unavailableErr
+      }
+
+      const message = response.status === 429
+        ? (parseServerMessages(payload?._server_messages) ||
+            (typeof payload?.message === 'string' && stripHtml(payload.message)) ||
+            TOO_MANY_REQUESTS_MESSAGE)
+        : extractFrappeErrorMessage(response.status, payload)
+
+      throw buildHttpError(response.status, message, payload)
     }
 
-    if (invalidJson) {
-      throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.')
+    if (invalidJson || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw buildHttpError(
+        502,
+        'Unexpected response from the server. Check the Frappe site URL.',
+        {},
+        { isInvalidJson: true }
+      )
     }
 
     return payload
   }
 
-  async function loginCustomer(data = {}) {
-    const identifier = String(data.identifier || data.usr || '').trim()
-    const password = String(data.password ?? data.pwd ?? '')
-    const payload = await frappeFetch('/api/method/login', {
+  async function signUp({ first_name, last_name, email, mobile, consent } = {}) {
+    const payload = await frappeFetch(`${PORTAL_METHOD_PREFIX}sign_up`, {
       method: 'POST',
-      body: { usr: identifier, pwd: password },
+      skipCsrf: true,
+      feature: 'Customer sign-up',
+      body: { first_name, last_name, email, mobile, consent },
     })
 
-    if (typeof payload?.message !== 'string' || !payload.message.trim()) {
+    const msg = payload?.message
+    if (!msg || typeof msg !== 'object' || msg.status !== 'verification_sent') {
       throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.', payload)
     }
 
-    clearCustomerSessionCache()
-    const customer = buildCustomerFromUser(identifier, payload?.full_name)
-    return {
-      success: true,
-      message: payload.message,
-      customer,
-    }
-  }
-
-  async function logoutCustomer() {
-    try {
-      const payload = await frappeFetch('/api/method/logout', { method: 'POST', body: {} })
-      return {
-        success: true,
-        message: payload?.message || 'Logged out.',
-      }
-    } finally {
-      clearCustomerSessionCache()
-    }
+    return msg
   }
 
   async function getCurrentCustomer({ forceRefresh = false } = {}) {
@@ -165,23 +232,38 @@ export function createFrappeAdapter({
       return cachedCustomerResponse
     }
     if (!customerSessionPromise) {
-      customerSessionPromise = frappeFetch('/api/method/frappe.auth.get_logged_user')
+      customerSessionPromise = frappeFetch(`${PORTAL_METHOD_PREFIX}me`, {
+        feature: 'Customer profile lookup',
+      })
         .then((payload) => {
-          const rawUser = payload && typeof payload === 'object' ? payload.message : null
-          const user = typeof rawUser === 'string' ? rawUser.trim() : ''
-          if (!user || user === 'Guest') {
+          const msg = payload?.message
+          if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+            clearCsrfToken()
             cachedCustomerResponse = null
             return { success: false, customer: null }
           }
+          const email = typeof msg.email === 'string' ? msg.email.trim() : ''
+          if (!email || email === 'Guest') {
+            clearCsrfToken()
+            cachedCustomerResponse = null
+            return { success: false, customer: null }
+          }
+
+          csrfToken = typeof msg.csrf_token === 'string' ? msg.csrf_token : ''
           const result = {
             success: true,
-            customer: buildCustomerFromUser(user),
+            customer: mapUserToCustomer(msg),
           }
           cachedCustomerResponse = result
           return result
         })
         .catch((error) => {
+          clearCsrfToken()
           cachedCustomerResponse = null
+          const status = error?.response?.status
+          if (status === 401 || status === 403 || error?.isInvalidJson) {
+            return { success: false, customer: null }
+          }
           throw error
         })
         .finally(() => {
@@ -191,86 +273,130 @@ export function createFrappeAdapter({
     return customerSessionPromise
   }
 
+  async function loginCustomer(data = {}) {
+    clearCsrfToken()
+    clearCustomerSessionCache()
+
+    const identifier = String(data.identifier || data.usr || '').trim()
+    const password = String(data.password ?? data.pwd ?? '')
+    const payload = await frappeFetch('/api/method/login', {
+      method: 'POST',
+      skipCsrf: true,
+      feature: 'Customer login',
+      body: { usr: identifier, pwd: password },
+    })
+
+    if (typeof payload?.message !== 'string' || !payload.message.trim()) {
+      throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.', payload)
+    }
+
+    const me = await getCurrentCustomer({ forceRefresh: true })
+    if (!me.success || !me.customer) {
+      clearCsrfToken()
+      clearCustomerSessionCache()
+      return {
+        success: false,
+        message: 'This account does not have customer portal access.',
+      }
+    }
+
+    return {
+      success: true,
+      message: payload.message,
+      customer: me.customer,
+    }
+  }
+
+  async function logoutCustomer() {
+    try {
+      const payload = await frappeFetch('/api/method/logout', {
+        method: 'POST',
+        body: {},
+        feature: 'Logout',
+      })
+      return {
+        success: true,
+        message: (typeof payload?.message === 'string' && stripHtml(payload.message)) || 'Logged out.',
+      }
+    } finally {
+      clearCsrfToken()
+      clearCustomerSessionCache()
+    }
+  }
+
+  async function requestPasswordReset({ email } = {}) {
+    const payload = await frappeFetch('/api/method/frappe.core.doctype.user.user.reset_password', {
+      method: 'POST',
+      skipCsrf: true,
+      feature: 'Password reset',
+      body: { user: email },
+    })
+
+    const serverMsg = extractFrappeErrorMessage(200, payload)
+    const cleanMsg = serverMsg === 'Frappe returned 200.'
+      ? 'If an account exists for this email, password reset instructions have been sent.'
+      : serverMsg
+
+    return {
+      success: true,
+      message: cleanMsg,
+    }
+  }
+
+  async function createEnquiry(enquiryPayload) {
+    const payload = await frappeFetch(`${PORTAL_METHOD_PREFIX}create_enquiry`, {
+      method: 'POST',
+      body: enquiryPayload,
+      feature: 'Create enquiry',
+    })
+
+    const msg = payload?.message
+    if (!msg || typeof msg !== 'object' || (!msg.id && !msg.reference)) {
+      throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.', payload)
+    }
+
+    return msg
+  }
+
+  async function getEnquiries() {
+    const payload = await frappeFetch(`${PORTAL_METHOD_PREFIX}my_enquiries`, {
+      feature: 'My enquiries',
+    })
+
+    const msg = payload?.message
+    if (!msg || typeof msg !== 'object' || !Array.isArray(msg.items)) {
+      throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.', payload)
+    }
+
+    return { items: msg.items }
+  }
+
+  async function getEnquiry(id) {
+    const payload = await frappeFetch(
+      `${PORTAL_METHOD_PREFIX}get_enquiry?id=${encodeURIComponent(String(id ?? ''))}`,
+      { feature: 'Enquiry details' }
+    )
+
+    const msg = payload?.message
+    if (!msg || typeof msg !== 'object' || (!msg.id && !msg.reference)) {
+      throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.', payload)
+    }
+
+    return msg
+  }
+
   return {
-    clearCsrfToken,
-    getCsrfToken,
-    setCachedCustomerSession,
-    clearCustomerSessionCache,
+    signUp,
+    getCurrentCustomer,
     loginCustomer,
     logoutCustomer,
-    getCurrentCustomer,
-    getSecurityQuestions: missingMethod(
-      'Security questions lookup',
-      'dsa_loan customer security questions API (no security question storage in dsa_loan)'
-    ),
-    getCaptcha: missingMethod(
-      'Customer registration CAPTCHA',
-      'dsa_loan guest CAPTCHA endpoint (no guest CAPTCHA API in dsa_loan)'
-    ),
-    registerCustomer: missingMethod(
-      'Customer self-registration',
-      'dsa_loan customer sign-up and Loan Customer user-link method'
-    ),
-    verifyRegistrationOtp: missingMethod(
-      'Registration email OTP verification',
-      'dsa_loan registration OTP verification method (no OTP API in dsa_loan)'
-    ),
-    resendRegistrationOtp: missingMethod(
-      'Registration email OTP resend',
-      'dsa_loan registration OTP resend method (no OTP API in dsa_loan)'
-    ),
-    requestPasswordReset: missingMethod(
-      'Password reset OTP request',
-      'dsa_loan 6-digit password reset OTP method (Frappe uses email reset links, not OTP codes)'
-    ),
-    verifyPasswordResetOtp: missingMethod(
-      'Password reset OTP verification',
-      'dsa_loan password reset OTP verification method'
-    ),
-    resetPassword: missingMethod(
-      'OTP-verified password reset',
-      'dsa_loan session-grant password reset method'
-    ),
-    getEnquiries: missingMethod(
-      'Customer enquiry list',
-      'dsa_loan customer enquiry list method (read method for customer CRM Leads / Loan Applications)'
-    ),
-    getEnquiry: missingMethod(
-      'Customer enquiry details',
-      'dsa_loan customer enquiry detail method (with customer-safe statuses and documents)'
-    ),
-    createEnquiry: missingMethod(
-      'Customer enquiry creation',
-      'dsa_loan guest/customer CRM Lead creation method'
-    ),
-    saveEnquiry: missingMethod(
-      'Customer enquiry draft save',
-      'dsa_loan customer enquiry update method'
-    ),
-    submitEnquiry: missingMethod(
-      'Customer enquiry submission',
-      'dsa_loan customer enquiry submit method'
-    ),
-    sendEnquiryMobileOtp: missingMethod(
-      'Mobile OTP send',
-      'dsa_loan mobile OTP send method (no OTP/Fast2SMS concept in dsa_loan)'
-    ),
-    verifyEnquiryMobileOtp: missingMethod(
-      'Mobile OTP verify',
-      'dsa_loan mobile OTP verify method (no OTP/Fast2SMS concept in dsa_loan)'
-    ),
-    resendEnquiryMobileOtp: missingMethod(
-      'Mobile OTP resend',
-      'dsa_loan mobile OTP resend method (no OTP/Fast2SMS concept in dsa_loan)'
-    ),
-    addEnquiryDocuments: missingMethod(
-      'Customer document upload',
-      'dsa_loan Document Checklist Item upload method'
-    ),
-    addEnquiryReply: missingMethod(
-      'Customer enquiry reply',
-      'dsa_loan customer message method (Lender Query was removed in dsa_loan)'
-    ),
+    requestPasswordReset,
+    createEnquiry,
+    getEnquiries,
+    getEnquiry,
+    clearCsrfToken,
+    clearCustomerSessionCache,
+    setCachedCustomerSession,
   }
 }
 

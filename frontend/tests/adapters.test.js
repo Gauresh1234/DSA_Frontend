@@ -4,14 +4,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import api, {
-  BackendNotAvailableError,
-  getApiAdapter,
-  getApiErrorMessage,
-  resolveApiAdapterName,
-} from '../src/services/api.js'
-import expressAdapter from '../src/services/adapters/expressAdapter.js'
-import frappeAdapter, { createFrappeAdapter } from '../src/services/adapters/frappeAdapter.js'
+import { BackendNotAvailableError } from '../src/services/adapters/errors.js'
+import frappeAdapter, {
+  PORTAL_METHOD_PREFIX,
+  createFrappeAdapter,
+  parseServerMessages,
+} from '../src/services/adapters/frappeAdapter.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const srcDir = path.resolve(__dirname, '../src')
@@ -43,209 +41,292 @@ test('frontend/src never uses optional chaining directly on import.meta?.env (br
   }
 })
 
-test('resolveApiAdapterName and getApiAdapter default to express and support frappe cleanly', () => {
-  assert.equal(resolveApiAdapterName({}), 'express')
-  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: '' }), 'express')
-  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: 'Express' }), 'express')
-  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: ' frappe ' }), 'frappe')
+test('frappeAdapter implements only version 1 contract methods and strips legacy Express/OTP functions', () => {
+  const expectedKeys = [
+    'signUp',
+    'getCurrentCustomer',
+    'loginCustomer',
+    'logoutCustomer',
+    'requestPasswordReset',
+    'createEnquiry',
+    'getEnquiries',
+    'getEnquiry',
+    'clearCsrfToken',
+    'clearCustomerSessionCache',
+    'setCachedCustomerSession',
+  ]
+  for (const key of expectedKeys) {
+    assert.equal(typeof frappeAdapter[key], 'function', `Expected frappeAdapter.${key}`)
+  }
 
-  assert.throws(
-    () => resolveApiAdapterName({ VITE_API_ADAPTER: 'custom' }),
-    /VITE_API_ADAPTER/
-  )
-
-  assert.equal(getApiAdapter('express'), expressAdapter)
-  assert.equal(getApiAdapter('frappe'), frappeAdapter)
-  assert.ok(api)
+  for (const removed of [
+    'getCsrfToken',
+    'getSecurityQuestions',
+    'getCaptcha',
+    'registerCustomer',
+    'verifyRegistrationOtp',
+    'resendRegistrationOtp',
+    'verifyPasswordResetOtp',
+    'resetPassword',
+    'saveEnquiry',
+    'submitEnquiry',
+    'sendEnquiryMobileOtp',
+    'verifyEnquiryMobileOtp',
+    'resendEnquiryMobileOtp',
+    'addEnquiryDocuments',
+    'addEnquiryReply',
+  ]) {
+    assert.equal(removed in frappeAdapter, false, `Legacy method ${removed} must be removed`)
+  }
 })
 
-test('frappeAdapter implements only login, logout, and get_logged_user with csrf_token cookie + X-Frappe-CSRF-Token', async () => {
+test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, reset, logout, and 403 CSRF retry once', async () => {
   const calls = []
-  let loggedInUser = 'Guest'
+  let activeCsrf = 'csrf-v1'
+  let fail403Once = false
 
   const adapter = createFrappeAdapter({
-    siteUrl: 'https://dsa.example.com/',
-    getCookie: () => 'sid=abc; csrf_token=frappe-csrf-42',
+    siteUrl: 'https://dsaloan.local',
     fetchImpl: async (url, init) => {
       calls.push({ url, init })
-      const pathname = new URL(url).pathname
+      const parsed = new URL(url)
+      const pathname = parsed.pathname
+
+      if (pathname === `${PORTAL_METHOD_PREFIX}sign_up`) {
+        return new Response(
+          JSON.stringify({ message: { status: 'verification_sent' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+
       if (pathname === '/api/method/login') {
-        loggedInUser = 'rohan@example.com'
+        activeCsrf = 'csrf-login-1'
         return new Response(
-          JSON.stringify({ message: 'Logged In', full_name: 'Rohan Patel' }),
+          JSON.stringify({ message: 'Logged In' }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
       }
-      if (pathname === '/api/method/frappe.auth.get_logged_user') {
+
+      if (pathname === `${PORTAL_METHOD_PREFIX}me`) {
         return new Response(
-          JSON.stringify({ message: loggedInUser }),
+          JSON.stringify({
+            message: {
+              email: 'asha@example.com',
+              first_name: 'Asha',
+              last_name: 'Tester',
+              mobile: '9876543210',
+              csrf_token: activeCsrf,
+            },
+          }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
       }
+
+      if (pathname === `${PORTAL_METHOD_PREFIX}create_enquiry`) {
+        if (fail403Once) {
+          fail403Once = false
+          activeCsrf = 'csrf-refreshed-2'
+          return new Response(
+            JSON.stringify({ message: 'Invalid CSRF Token' }),
+            { status: 403, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            message: {
+              id: 'CRM-LEAD-2026-00012',
+              reference: 'CRM-LEAD-2026-00012',
+              stage: 'received',
+              created: '2026-12-15 11:02:00',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+
+      if (pathname === `${PORTAL_METHOD_PREFIX}my_enquiries`) {
+        return new Response(
+          JSON.stringify({
+            message: {
+              items: [{ id: 'CRM-LEAD-2026-00012', reference: 'CRM-LEAD-2026-00012', stage: 'received' }],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+
+      if (pathname === `${PORTAL_METHOD_PREFIX}get_enquiry`) {
+        return new Response(
+          JSON.stringify({
+            message: {
+              id: parsed.searchParams.get('id'),
+              reference: parsed.searchParams.get('id'),
+              stage: 'received',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+
+      if (pathname === '/api/method/frappe.core.doctype.user.user.reset_password') {
+        return new Response(
+          JSON.stringify({ message: 'Password reset instructions have been sent to your email.' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+
       if (pathname === '/api/method/logout') {
-        loggedInUser = 'Guest'
-        return new Response(
-          JSON.stringify({}),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        )
+        return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
+
       return new Response('{}', { status: 404 })
     },
   })
 
-  // Before login -> Guest returns unauthenticated
-  const guestSession = await adapter.getCurrentCustomer()
-  assert.deepEqual(guestSession, { success: false, customer: null })
-
-  // Login uses POST /api/method/login with usr/pwd and X-Frappe-CSRF-Token header
-  const loginRes = await adapter.loginCustomer({
-    identifier: 'rohan@example.com',
-    password: 'SecretPassword123!',
+  // signUp: no password, no CSRF header
+  const signUpRes = await adapter.signUp({
+    first_name: 'Asha',
+    last_name: 'Tester',
+    email: 'asha@example.com',
+    mobile: '9876543210',
+    consent: { accepted: true, version: '2026-12' },
   })
+  assert.deepEqual(signUpRes, { status: 'verification_sent' })
+  assert.equal(calls[0].init.headers['X-Frappe-CSRF-Token'], undefined)
+
+  // loginCustomer: no CSRF header on /api/method/login, then calls me
+  const loginRes = await adapter.loginCustomer({ identifier: 'asha@example.com', password: 'Secret' })
   assert.equal(loginRes.success, true)
-  assert.equal(loginRes.customer.firstName, 'Rohan')
-  assert.equal(calls[1].url, 'https://dsa.example.com/api/method/login')
-  assert.equal(calls[1].init.method, 'POST')
-  assert.equal(calls[1].init.headers['X-Frappe-CSRF-Token'], 'frappe-csrf-42')
-  assert.deepEqual(JSON.parse(calls[1].init.body), {
-    usr: 'rohan@example.com',
-    pwd: 'SecretPassword123!',
+  assert.deepEqual(loginRes.customer, {
+    id: 'asha@example.com',
+    email: 'asha@example.com',
+    firstName: 'Asha',
+    lastName: 'Tester',
+    mobile: '9876543210',
   })
+  assert.equal('csrf_token' in loginRes.customer, false)
+  assert.equal(calls[1].url, 'https://dsaloan.local/api/method/login')
+  assert.equal(calls[1].init.headers['X-Frappe-CSRF-Token'], undefined)
+  assert.equal(calls[2].url, `https://dsaloan.local${PORTAL_METHOD_PREFIX}me`)
 
-  // getCurrentCustomer fetches frappe.auth.get_logged_user once and caches in memory
-  const me1 = await adapter.getCurrentCustomer()
-  const me2 = await adapter.getCurrentCustomer()
-  assert.equal(me1.success, true)
-  assert.equal(me1.customer.id, 'rohan@example.com')
-  assert.equal(me2.customer.id, 'rohan@example.com')
-  assert.equal(
-    calls.filter(c => c.url.endsWith('/api/method/frappe.auth.get_logged_user')).length,
-    2
-  )
+  // Cached me avoids redundant requests
+  const meCached = await adapter.getCurrentCustomer()
+  assert.equal(meCached.customer.email, 'asha@example.com')
+  assert.equal(calls.filter(c => c.url.endsWith('customer_portal.me')).length, 1)
 
-  // logoutCustomer calls /api/method/logout with CSRF header and clears cached session
-  const logoutRes = await adapter.logoutCustomer()
-  assert.equal(logoutRes.success, true)
+  // createEnquiry sends X-Frappe-CSRF-Token and retries once on 403 after refreshing me
+  fail403Once = true
+  const created = await adapter.createEnquiry({ loan_type: 'Home Loan', amount: 5000000 })
+  assert.equal(created.id, 'CRM-LEAD-2026-00012')
+  const createCalls = calls.filter(c => c.url.endsWith('create_enquiry'))
+  assert.equal(createCalls.length, 2)
+  assert.equal(createCalls[0].init.headers['X-Frappe-CSRF-Token'], 'csrf-login-1')
+  assert.equal(createCalls[1].init.headers['X-Frappe-CSRF-Token'], 'csrf-refreshed-2')
+
+  // my_enquiries and get_enquiry
+  const list = await adapter.getEnquiries()
+  assert.equal(list.items.length, 1)
+  const detail = await adapter.getEnquiry('CRM-LEAD-2026-00012')
+  assert.equal(detail.id, 'CRM-LEAD-2026-00012')
+
+  // requestPasswordReset sends no CSRF header and returns server message
+  const reset = await adapter.requestPasswordReset({ email: 'asha@example.com' })
+  assert.equal(reset.success, true)
+  assert.match(reset.message, /Password reset instructions/i)
+  const resetCall = calls.at(-1)
+  assert.equal(resetCall.init.headers['X-Frappe-CSRF-Token'], undefined)
+  assert.deepEqual(JSON.parse(resetCall.init.body), { user: 'asha@example.com' })
+
+  // logoutCustomer sends X-Frappe-CSRF-Token and clears token + cached customer
+  const loggedOut = await adapter.logoutCustomer()
+  assert.equal(loggedOut.success, true)
   const logoutCall = calls.at(-1)
-  assert.equal(logoutCall.url, 'https://dsa.example.com/api/method/logout')
-  assert.equal(logoutCall.init.method, 'POST')
-  assert.equal(logoutCall.init.headers['X-Frappe-CSRF-Token'], 'frappe-csrf-42')
-
-  const afterLogout = await adapter.getCurrentCustomer()
-  assert.deepEqual(afterLogout, { success: false, customer: null })
+  assert.equal(logoutCall.init.headers['X-Frappe-CSRF-Token'], 'csrf-refreshed-2')
 })
 
-test('frappeAdapter throws BackendNotAvailableError naming the missing backend method for unimplemented portal calls', async () => {
-  const unsupportedCalls = [
-    () => frappeAdapter.getSecurityQuestions(),
-    () => frappeAdapter.getCaptcha(),
-    () => frappeAdapter.registerCustomer({}),
-    () => frappeAdapter.verifyRegistrationOtp({}),
-    () => frappeAdapter.resendRegistrationOtp({}),
-    () => frappeAdapter.requestPasswordReset({}),
-    () => frappeAdapter.verifyPasswordResetOtp({}),
-    () => frappeAdapter.resetPassword({}),
-    () => frappeAdapter.getEnquiries(),
-    () => frappeAdapter.getEnquiry(1),
-    () => frappeAdapter.createEnquiry({}),
-    () => frappeAdapter.saveEnquiry(1, {}),
-    () => frappeAdapter.submitEnquiry(1),
-    () => frappeAdapter.sendEnquiryMobileOtp(1),
-    () => frappeAdapter.verifyEnquiryMobileOtp(1, '123456'),
-    () => frappeAdapter.resendEnquiryMobileOtp(1),
-    () => frappeAdapter.addEnquiryDocuments(1, []),
-    () => frappeAdapter.addEnquiryReply(1, 'hi'),
+test('frappeAdapter handles fail-closed me shapes, _server_messages HTML stripping, 417 missing method, and 429', async () => {
+  assert.equal(
+    parseServerMessages('["{\\"message\\": \\"Unknown referral <b>BAD</b>\\"}", "{\\"message\\": \\"Try again.\\"}"]'),
+    'Unknown referral BAD Try again.'
+  )
+
+  const failResponses = [
+    new Response('<!doctype html><html>Login</html>', { status: 200 }),
+    new Response(JSON.stringify({}), { status: 200 }),
+    new Response(JSON.stringify({ message: { email: 'Guest', csrf_token: 'x' } }), { status: 200 }),
+    new Response(JSON.stringify({ message: 'Guest' }), { status: 200 }),
+    new Response(JSON.stringify({ message: 'Permission denied' }), { status: 403 }),
+    new Response(JSON.stringify({ message: 'Not logged in' }), { status: 401 }),
   ]
 
-  for (const invoke of unsupportedCalls) {
-    let caught = null
-    try {
-      await invoke()
-    } catch (error) {
-      caught = error
-    }
-    assert.ok(caught instanceof BackendNotAvailableError)
-    assert.equal(caught.code, 'BACKEND_NOT_AVAILABLE')
-    assert.ok(caught.missingMethod.length > 0)
-    assert.ok(caught.message.includes(caught.missingMethod))
-    assert.equal(getApiErrorMessage(caught, 'Fallback'), caught.message)
+  for (const res of failResponses) {
+    let calls = 0
+    const badMeAdapter = createFrappeAdapter({
+      siteUrl: '',
+      fetchImpl: async () => {
+        calls += 1
+        return res.clone()
+      },
+    })
+    assert.deepEqual(await badMeAdapter.getCurrentCustomer(), { success: false, customer: null })
+    assert.deepEqual(await badMeAdapter.getCurrentCustomer(), { success: false, customer: null })
+    assert.equal(calls, 2, 'Non-session must never be cached')
   }
-})
 
-test('frappeAdapter does not fail open on HTML 200, empty JSON {}, Guest, non-string payloads, or 403', async () => {
-  const htmlHeaders = { 'Content-Type': 'text/html' }
-  const jsonHeaders = { 'Content-Type': 'application/json' }
-
-  // HTML 200 on getCurrentCustomer throws 502 unexpected response and never caches
-  const htmlMeAdapter = createFrappeAdapter({
-    siteUrl: 'https://dsa.example.com',
-    fetchImpl: async () => new Response('<!doctype html><html><body>Vite</body></html>', { status: 200, headers: htmlHeaders }),
+  // Malformed 200 / HTML 200 on login throws 502; 401 throws Invalid login credentials
+  const badLogin = createFrappeAdapter({
+    fetchImpl: async () => new Response('<html>Oops</html>', { status: 200 }),
   })
   await assert.rejects(
-    () => htmlMeAdapter.getCurrentCustomer(),
-    err => err.response?.status === 502 && err.message === 'Unexpected response from the server. Check the Frappe site URL.'
+    () => badLogin.loginCustomer({ identifier: 'a@b.com', password: 'pw' }),
+    err => err.response?.status === 502 && /Unexpected response/.test(err.message)
   )
 
-  // HTML 200 on loginCustomer throws 502 unexpected response
+  const invalidCreds = createFrappeAdapter({
+    fetchImpl: async () => new Response(
+      JSON.stringify({ message: 'Invalid login credentials', exc_type: 'AuthenticationError' }),
+      { status: 401 }
+    ),
+  })
   await assert.rejects(
-    () => htmlMeAdapter.loginCustomer({ identifier: 'agent@example.com', password: 'secret' }),
-    err => err.response?.status === 502 && err.message === 'Unexpected response from the server. Check the Frappe site URL.'
+    () => invalidCreds.loginCustomer({ identifier: 'a@b.com', password: 'wrong' }),
+    err => err.response?.status === 401 && err.response?.data?.message === 'Invalid login credentials'
   )
 
-  // Empty JSON {} on getCurrentCustomer returns unauthenticated and never caches
-  let emptyMeCalls = 0
-  const emptyJsonAdapter = createFrappeAdapter({
-    siteUrl: 'https://dsa.example.com',
-    fetchImpl: async () => {
-      emptyMeCalls += 1
-      return new Response(JSON.stringify({}), { status: 200, headers: jsonHeaders })
-    },
+  // 417 missing method -> BackendNotAvailableError
+  const missingMethodAdapter = createFrappeAdapter({
+    fetchImpl: async () => new Response(
+      JSON.stringify({
+        _server_messages: '["{\\"message\\": \\"Failed to get method for command dsa_loan.dsa_loan_portal.customer_portal.sign_up\\"}"]',
+      }),
+      { status: 417 }
+    ),
   })
-  assert.deepEqual(await emptyJsonAdapter.getCurrentCustomer(), { success: false, customer: null })
-  assert.deepEqual(await emptyJsonAdapter.getCurrentCustomer(), { success: false, customer: null })
-  assert.equal(emptyMeCalls, 2)
-
-  // Empty JSON {} on loginCustomer throws 502 unexpected response
   await assert.rejects(
-    () => emptyJsonAdapter.loginCustomer({ identifier: 'agent@example.com', password: 'secret' }),
-    err => err.response?.status === 502 && err.message === 'Unexpected response from the server. Check the Frappe site URL.'
+    () => missingMethodAdapter.signUp({ first_name: 'A', last_name: 'B', email: 'a@b.com', mobile: '9876543210', consent: { accepted: true, version: '2026-12' } }),
+    err => err instanceof BackendNotAvailableError && err.response?.status === 417
   )
 
-  // Non-string message on getCurrentCustomer returns unauthenticated and is not cached
-  const objectMsgAdapter = createFrappeAdapter({
-    siteUrl: 'https://dsa.example.com',
-    fetchImpl: async () => new Response(JSON.stringify({ message: { nested: true } }), { status: 200, headers: jsonHeaders }),
+  // 417 validation error with HTML -> stripped message
+  const validationAdapter = createFrappeAdapter({
+    fetchImpl: async () => new Response(
+      JSON.stringify({
+        _server_messages: '["{\\"message\\": \\"Unknown referral code <strong>BAD99</strong>.\\"}"]',
+      }),
+      { status: 417 }
+    ),
   })
-  assert.deepEqual(await objectMsgAdapter.getCurrentCustomer(), { success: false, customer: null })
+  await assert.rejects(
+    () => validationAdapter.createEnquiry({ loan_type: 'Home Loan' }),
+    err => err.response?.status === 417 && err.response?.data?.message === 'Unknown referral code BAD99.'
+  )
 
-  // {"message":"Guest"} returns unauthenticated
-  const guestAdapter = createFrappeAdapter({
-    siteUrl: 'https://dsa.example.com',
-    fetchImpl: async () => new Response(JSON.stringify({ message: 'Guest' }), { status: 200, headers: jsonHeaders }),
+  // 429 rate limit
+  const rateLimitedAdapter = createFrappeAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({}), { status: 429 }),
   })
-  assert.deepEqual(await guestAdapter.getCurrentCustomer(), { success: false, customer: null })
-
-  // 403 rejects with response.status 403 and does not leave a cached user
-  const forbiddenAdapter = createFrappeAdapter({
-    siteUrl: 'https://dsa.example.com',
-    fetchImpl: async () => new Response(JSON.stringify({ message: 'Not permitted' }), { status: 403, headers: jsonHeaders }),
-  })
-  await assert.rejects(() => forbiddenAdapter.getCurrentCustomer(), err => err.response?.status === 403)
-
-  // Only a real user string {"message":"agent@example.com"} and string login succeed
-  const realAdapter = createFrappeAdapter({
-    siteUrl: 'https://dsa.example.com',
-    fetchImpl: async (url) => {
-      const pathName = new URL(url).pathname
-      if (pathName === '/api/method/login') {
-        return new Response(JSON.stringify({ message: 'Logged In', full_name: 'Agent One' }), { status: 200, headers: jsonHeaders })
-      }
-      return new Response(JSON.stringify({ message: 'agent@example.com' }), { status: 200, headers: jsonHeaders })
-    },
-  })
-  const loginRes = await realAdapter.loginCustomer({ identifier: 'agent@example.com', password: 'secret' })
-  assert.equal(loginRes.success, true)
-  const meRes = await realAdapter.getCurrentCustomer()
-  assert.equal(meRes.success, true)
-  assert.equal(meRes.customer.id, 'agent@example.com')
+  await assert.rejects(
+    () => rateLimitedAdapter.requestPasswordReset({ email: 'a@b.com' }),
+    err => err.response?.status === 429 && /Too many requests/i.test(err.response?.data?.message)
+  )
 })
