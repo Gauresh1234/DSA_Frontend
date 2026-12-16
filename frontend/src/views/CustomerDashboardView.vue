@@ -413,7 +413,13 @@ onBeforeUnmount(() => {
             <strong>{{ fullName }}</strong>
             <small>{{ customer.email }}</small>
           </span>
-          <button type="button" class="fc-btn fc-btn--secondary" :disabled="loggingOut" @click="handleLogout">
+          <button
+            type="button"
+            class="fc-btn fc-btn--secondary"
+            :aria-label="loggingOut ? 'Logging out' : 'Log out'"
+            :disabled="loggingOut"
+            @click="handleLogout"
+          >
             <LoaderCircle v-if="loggingOut" class="fc-spin" :size="16" aria-hidden="true" />
             <LogOut v-else :size="16" aria-hidden="true" />
             <span class="db-hide-xs">{{ loggingOut ? 'Logging out…' : 'Log out' }}</span>
@@ -1133,7 +1139,7 @@ onBeforeUnmount(() => {
 }
 
 .db-kpi span { color: var(--fc-muted); font-size: 14px; }
-.db-kpi strong { color: var(--fc-ink); font-family: var(--fc-display); font-size: 26px; font-weight: 600; }
+.db-kpi strong { color: var(--fc-ink); font-family: var(--fc-display); font-size: clamp(18px, 1.8vw, 24px); font-weight: 600; overflow-wrap: anywhere; }
 
 .db-attention {
   display: flex;
@@ -1436,7 +1442,7 @@ onBeforeUnmount(() => {
 @media (max-width: 600px) {
   .db-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .db-kpi { padding: 14px; }
-  .db-kpi strong { font-size: 22px; }
+  .db-kpi strong { font-size: 18px; }
   .db-side__logo,
   .db-nav__item span,
   .db-hide-xs,

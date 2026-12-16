@@ -160,7 +160,23 @@ test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, rese
         return new Response(
           JSON.stringify({
             message: {
-              items: [{ id: 'CRM-LEAD-2026-00012', reference: 'CRM-LEAD-2026-00012', stage: 'received' }],
+              items: [
+                {
+                  id: 'CRM-LEAD-2026-00012',
+                  reference: 'CRM-LEAD-2026-00012',
+                  loan_type: 'Home Loan',
+                  loan_purpose: 'Purchase - Ready Property',
+                  amount: 5000000,
+                  tenure_months: 240,
+                  city: 'Pune',
+                  stage: 'received',
+                  stage_label: 'Enquiry received',
+                  action_needed: false,
+                  application_id: null,
+                  created: '2026-12-15 11:02:00',
+                  updated: '2026-12-15 11:02:00',
+                },
+              ],
             },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -168,12 +184,23 @@ test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, rese
       }
 
       if (pathname === `${PORTAL_METHOD_PREFIX}get_enquiry`) {
+        const reqId = parsed.searchParams.get('id')
         return new Response(
           JSON.stringify({
             message: {
-              id: parsed.searchParams.get('id'),
-              reference: parsed.searchParams.get('id'),
+              id: reqId,
+              reference: reqId,
+              loan_type: 'Home Loan',
+              loan_purpose: 'Purchase - Ready Property',
+              amount: 5000000,
+              tenure_months: 240,
+              city: 'Pune',
               stage: 'received',
+              stage_label: 'Enquiry received',
+              action_needed: false,
+              application_id: null,
+              created: '2026-12-15 11:02:00',
+              updated: '2026-12-15 11:02:00',
             },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -235,11 +262,15 @@ test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, rese
   assert.equal(createCalls[0].init.headers['X-Frappe-CSRF-Token'], 'csrf-login-1')
   assert.equal(createCalls[1].init.headers['X-Frappe-CSRF-Token'], 'csrf-refreshed-2')
 
-  // my_enquiries and get_enquiry
+  // my_enquiries and get_enquiry preserve exact proposal fields
   const list = await adapter.getEnquiries()
   assert.equal(list.items.length, 1)
+  assert.equal(list.items[0].stage_label, 'Enquiry received')
+  assert.equal(list.items[0].action_needed, false)
+  assert.equal(list.items[0].application_id, null)
   const detail = await adapter.getEnquiry('CRM-LEAD-2026-00012')
   assert.equal(detail.id, 'CRM-LEAD-2026-00012')
+  assert.equal(detail.tenure_months, 240)
 
   // requestPasswordReset sends no CSRF header and returns server message
   const reset = await adapter.requestPasswordReset({ email: 'asha@example.com' })
@@ -369,6 +400,27 @@ test('frappeAdapter handles fail-closed me shapes, _server_messages HTML strippi
     () => rateLimitedAdapter.requestPasswordReset({ email: 'a@b.com' }),
     err => err.response?.status === 429 && /Too many requests/i.test(err.response?.data?.message)
   )
+
+  // Persistent 403 after CSRF refresh retries only once (does not loop)
+  let postAttempts = 0
+  const retryCapAdapter = createFrappeAdapter({
+    fetchImpl: async (url) => {
+      if (url.endsWith('customer_portal.me')) {
+        return new Response(
+          JSON.stringify({ message: { email: 'asha@example.com', first_name: 'Asha', last_name: 'T', mobile: '9876543210', csrf_token: 'tok-x' } }),
+          { status: 200 }
+        )
+      }
+      postAttempts += 1
+      return new Response(JSON.stringify({ message: 'Forbidden' }), { status: 403 })
+    },
+  })
+  await retryCapAdapter.getCurrentCustomer()
+  await assert.rejects(
+    () => retryCapAdapter.createEnquiry({ loan_type: 'Home Loan' }),
+    err => err.response?.status === 403
+  )
+  assert.equal(postAttempts, 2, 'Expected initial attempt plus single CSRF retry only')
 })
 
 test('mockAdapter seeds demo user and every enquiry stage, enforces contract validation, referral code, and 5-open limit', async () => {
