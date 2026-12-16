@@ -11,6 +11,7 @@ import frappeAdapter, {
   createFrappeAdapter,
   parseServerMessages,
 } from '../src/services/adapters/frappeAdapter.js'
+import mockAdapter, { createMockAdapter } from '../src/services/adapters/mockAdapter.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const srcDir = path.resolve(__dirname, '../src')
@@ -49,6 +50,7 @@ test('resolveApiAdapterName defaults to frappe, supports mock, and rejects retir
   assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: 'Mock' }), 'mock')
   assert.throws(() => resolveApiAdapterName({ VITE_API_ADAPTER: 'express' }), /VITE_API_ADAPTER/)
   assert.equal(getApiAdapter('frappe'), frappeAdapter)
+  assert.equal(getApiAdapter('mock'), mockAdapter)
 })
 
 test('frappeAdapter implements only version 1 contract methods and strips legacy Express/OTP functions', () => {
@@ -339,4 +341,98 @@ test('frappeAdapter handles fail-closed me shapes, _server_messages HTML strippi
     () => rateLimitedAdapter.requestPasswordReset({ email: 'a@b.com' }),
     err => err.response?.status === 429 && /Too many requests/i.test(err.response?.data?.message)
   )
+})
+
+test('mockAdapter seeds demo user and every enquiry stage, enforces contract validation, referral code, and 5-open limit', async () => {
+  const adapter = createMockAdapter()
+
+  // Logged out initially
+  assert.deepEqual(await adapter.getCurrentCustomer(), { success: false, customer: null })
+
+  // Wrong password fails with 401 Invalid login credentials
+  await assert.rejects(
+    () => adapter.loginCustomer({ identifier: 'demo@example.com', password: 'wrong' }),
+    err => err.response?.status === 401 && err.response?.data?.message === 'Invalid login credentials'
+  )
+
+  // Seeded demo account logs in
+  const login = await adapter.loginCustomer({ identifier: 'demo@example.com', password: 'Demo-Pass-2026' })
+  assert.equal(login.success, true)
+  assert.equal(login.customer.email, 'demo@example.com')
+
+  // Seeded enquiries include every v1 stage + action_needed + closed + not_proceeding
+  const initialList = await adapter.getEnquiries()
+  const stages = new Set(initialList.items.map(item => item.stage))
+  for (const stage of ['received', 'in_review', 'documents', 'with_lender', 'sanctioned', 'disbursed', 'closed', 'not_proceeding']) {
+    assert.ok(stages.has(stage), `Missing seeded stage ${stage}`)
+  }
+  assert.ok(initialList.items.some(item => item.action_needed === true))
+
+  // getEnquiry fetches seeded record and 404s on missing id
+  const single = await adapter.getEnquiry('CRM-LEAD-2026-00012')
+  assert.equal(single.id, 'CRM-LEAD-2026-00012')
+  await assert.rejects(() => adapter.getEnquiry('MISSING-1'), err => err.response?.status === 404)
+
+  const baseEnquiry = {
+    loan_type: 'Home Loan',
+    loan_purpose: 'Purchase - Ready Property',
+    amount: 5000000,
+    tenure_months: 240,
+    city: 'Pune',
+    state: 'Maharashtra',
+    income_profile: 'Salaried',
+    consent: { accepted: true, version: '2026-12' },
+  }
+
+  // Mismatched loan_type + loan_purpose rejected
+  await assert.rejects(
+    () => adapter.createEnquiry({ ...baseEnquiry, loan_type: 'Plot', loan_purpose: 'Renovation' }),
+    err => err.response?.status === 417
+  )
+
+  // Amount <= 0 and tenure outside 12..360 rejected
+  await assert.rejects(
+    () => adapter.createEnquiry({ ...baseEnquiry, amount: 0 }),
+    err => err.response?.status === 417
+  )
+  await assert.rejects(
+    () => adapter.createEnquiry({ ...baseEnquiry, tenure_months: 6 }),
+    err => err.response?.status === 417
+  )
+  await assert.rejects(
+    () => adapter.createEnquiry({ ...baseEnquiry, tenure_months: 361 }),
+    err => err.response?.status === 417
+  )
+
+  // Unknown referral code rejected, AGT-0042 accepted
+  await assert.rejects(
+    () => adapter.createEnquiry({ ...baseEnquiry, referral_code: 'BAD-99' }),
+    err => err.response?.status === 417 && /Unknown referral code/i.test(err.response?.data?.message)
+  )
+
+  const created = await adapter.createEnquiry({ ...baseEnquiry, referral_code: 'AGT-0042' })
+  assert.equal(created.stage, 'received')
+  assert.ok(created.reference.startsWith('CRM-LEAD-2026-'))
+
+  // 4 seeded open + 1 created = 5 open; creating a 6th open enquiry is rejected
+  await assert.rejects(
+    () => adapter.createEnquiry(baseEnquiry),
+    err => err.response?.status === 417 && /5 open enquiries/i.test(err.response?.data?.message)
+  )
+
+  // signUp & requestPasswordReset match contract shapes
+  const signUpRes = await adapter.signUp({
+    first_name: 'Riya',
+    last_name: 'Shah',
+    email: 'riya@example.com',
+    mobile: '9876543211',
+    consent: { accepted: true, version: '2026-12' },
+  })
+  assert.deepEqual(signUpRes, { status: 'verification_sent' })
+
+  const resetRes = await adapter.requestPasswordReset({ email: 'riya@example.com' })
+  assert.equal(resetRes.success, true)
+
+  await adapter.logoutCustomer()
+  assert.deepEqual(await adapter.getCurrentCustomer(), { success: false, customer: null })
 })

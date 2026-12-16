@@ -1,5 +1,6 @@
 import { BackendNotAvailableError } from './adapters/errors.js'
 import { createFrappeAdapter, frappeAdapter } from './adapters/frappeAdapter.js'
+import { createMockAdapter, mockAdapter } from './adapters/mockAdapter.js'
 
 export { BackendNotAvailableError }
 
@@ -19,7 +20,7 @@ export function getApiAdapter(name = resolveApiAdapterName(), options) {
     return options ? createFrappeAdapter(options) : frappeAdapter
   }
   if (name === 'mock') {
-    throw new Error('Mock adapter has not been initialized yet.')
+    return options ? createMockAdapter(options) : mockAdapter
   }
   throw new Error(`Unsupported adapter "${name}". Expected "frappe" or "mock".`)
 }
@@ -28,6 +29,7 @@ const activeAdapter = getApiAdapter()
 
 export function clearCsrfToken() {
   frappeAdapter.clearCsrfToken?.()
+  mockAdapter.clearCsrfToken?.()
   activeAdapter.clearCsrfToken?.()
 }
 
@@ -37,6 +39,7 @@ export function setCachedCustomerSession(customer) {
 
 export function clearCustomerSessionCache() {
   frappeAdapter.clearCustomerSessionCache?.()
+  mockAdapter.clearCustomerSessionCache?.()
   activeAdapter.clearCustomerSessionCache?.()
 }
 
