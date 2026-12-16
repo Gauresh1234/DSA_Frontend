@@ -2,15 +2,20 @@
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ArrowLeftRight,
   AtSign,
+  Building2,
   Calculator,
   CircleAlert,
   CircleHelp,
   FileText,
+  Hammer,
+  House,
   KeyRound,
   LoaderCircle,
   LogOut,
   Mail,
+  MapPin,
   Phone,
   RotateCw,
   ShieldCheck,
@@ -18,7 +23,7 @@ import {
 } from '@lucide/vue'
 
 import FinConnectLogo from '@/components/auth/FinConnectLogo.vue'
-import { loanProducts } from '@/data/loanProducts'
+import { LOAN_TYPES, LOAN_TYPE_SUMMARIES } from '@/config/loanCatalog'
 import { getApiErrorMessage, getCurrentCustomer, getEnquiries } from '@/services/api'
 import { getEnquiryProgress, getEnquiryStage } from '@/services/enquiryProgress'
 import { logoutCustomerSession } from '@/services/session'
@@ -183,24 +188,36 @@ function observeSections() {
  * EMI calculator (illustrative maths only, no offers)
  * ------------------------------------------------------------------ */
 
+const LOAN_TYPE_VISUALS = {
+  'Home Loan': { icon: House, color: '#2F6FEB', soft: '#EAF1FF' },
+  'Loan Against Property': { icon: Building2, color: '#7A5AF8', soft: '#F1EDFF' },
+  'Balance Transfer': { icon: ArrowLeftRight, color: '#0E9F77', soft: '#E6F7F1' },
+  Plot: { icon: MapPin, color: '#EE6A45', soft: '#FFF0EB' },
+  'Plot + Construction': { icon: Hammer, color: '#D9A323', soft: '#FDF5DF' },
+}
+
+const calculatorLoanTypes = LOAN_TYPES.map(name => ({
+  name,
+  description: LOAN_TYPE_SUMMARIES[name] || '',
+  ...LOAN_TYPE_VISUALS[name],
+}))
+
 const LIMITS = {
   amount: { min: 0, max: 10000000, step: 10000 },
   rate: { min: 0, max: 24, step: 0.1 },
-  years: { min: 0, max: 30, step: 1 },
+  years: { min: 1, max: 30, step: 1 },
 }
 
-const selectedProduct = ref(loanProducts[0].key)
-const calc = reactive({ amount: 0, rate: 0, years: 0 })
+const selectedProduct = ref(LOAN_TYPES[0])
+const calc = reactive({ amount: 2500000, rate: 8.75, years: 20 })
 
 function clamp(value, { min, max }) {
   return Math.min(max, Math.max(min, Number(value) || min))
 }
 
-function selectProduct(key) {
-  const match = loanProducts.find(item => item.key === key)
-  if (!match) return
-
-  selectedProduct.value = key
+function selectProduct(name) {
+  if (!LOAN_TYPES.includes(name)) return
+  selectedProduct.value = name
 }
 
 const emi = computed(() => {
@@ -289,11 +306,9 @@ function viewEnquiry(id) {
 }
 
 function startEnquiryWithEstimate() {
-  const selected = loanProducts.find(item => item.key === selectedProduct.value) || loanProducts[0]
-  const productName = selected.name === 'Car loan' ? 'Vehicle loan' : selected.name
-  const query = { product: productName }
-  if (Number(calc.amount) > 0) query.amount = String((Number(calc.amount) / 100000).toFixed(1))
-  if (Number(calc.years) > 0) query.tenure = String(calc.years)
+  const query = { loan_type: selectedProduct.value }
+  if (Number(calc.amount) > 0) query.amount = String(Math.round(Number(calc.amount)))
+  if (Number(calc.years) >= 1 && Number(calc.years) <= 30) query.years = String(Math.round(Number(calc.years)))
   router.push({ name: 'NewEnquiry', query })
 }
 
@@ -469,15 +484,15 @@ onBeforeUnmount(() => {
 
             <div class="db-products" role="radiogroup" aria-label="Loan type">
               <button
-                v-for="item in loanProducts"
-                :key="item.key"
+                v-for="item in calculatorLoanTypes"
+                :key="item.name"
                 type="button"
                 role="radio"
                 class="fc-tile db-product"
-                :class="{ 'is-on': selectedProduct === item.key }"
+                :class="{ 'is-on': selectedProduct === item.name }"
                 :style="{ '--c': item.color, '--s': item.soft }"
-                :aria-checked="selectedProduct === item.key"
-                @click="selectProduct(item.key)"
+                :aria-checked="selectedProduct === item.name"
+                @click="selectProduct(item.name)"
               >
                 <span class="db-product__icon"><component :is="item.icon" :size="18" aria-hidden="true" /></span>
                 <b>{{ item.name }}</b>

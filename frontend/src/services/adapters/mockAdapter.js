@@ -1,3 +1,11 @@
+import {
+  LOAN_PURPOSES_BY_TYPE,
+  isValidContactMethod,
+  isValidContactTime,
+  isValidIncomeProfile,
+  isValidIndianState,
+} from '../../config/loanCatalog.js'
+
 const DEMO_USER = {
   email: 'demo@example.com',
   password: 'Demo-Pass-2026',
@@ -7,89 +15,10 @@ const DEMO_USER = {
 }
 
 const VALID_REFERRAL_CODE = 'AGT-0042'
+// Mock-only approximation: in production the Frappe server decides which stages
+// count as open and returns an error if the limit is reached. The UI never counts.
 const MAX_OPEN_ENQUIRIES = 5
 const OPEN_STAGES = new Set(['received', 'in_review', 'documents', 'with_lender'])
-
-// Home Loan purposes match docs/backend-integration-map.md; purposes for the other
-// 4 types are frontend placeholders pending exact values from dsa_loan validate_enquiry.
-const LOAN_PURPOSES_BY_TYPE = {
-  'Home Loan': [
-    'Purchase - Ready Property',
-    'Purchase - Under Construction',
-    'Self Construction',
-    'Extension',
-    'Renovation',
-  ],
-  'Loan Against Property': [
-    'Business Expansion',
-    'Personal Needs',
-    'Debt Consolidation',
-    'Medical / Education',
-  ],
-  'Balance Transfer': [
-    'Lower Interest Rate',
-    'Top-up with Balance Transfer',
-    'Tenure Restructuring',
-  ],
-  Plot: [
-    'Purchase of Residential Plot',
-  ],
-  'Plot + Construction': [
-    'Purchase of Plot & Construction',
-  ],
-}
-
-const VALID_INCOME_PROFILES = new Set([
-  'Salaried',
-  'Business Owner',
-  'Self-employed Professional',
-  'Freelancer / Gig Worker',
-  'Agricultural Income',
-  'Pension',
-  'Rental Income',
-  'NRI Income',
-  'No Independent Income',
-  'Other',
-])
-
-const VALID_STATES = new Set([
-  'Andaman and Nicobar Islands',
-  'Andhra Pradesh',
-  'Arunachal Pradesh',
-  'Assam',
-  'Bihar',
-  'Chandigarh',
-  'Chhattisgarh',
-  'Dadra and Nagar Haveli and Daman and Diu',
-  'Delhi',
-  'Goa',
-  'Gujarat',
-  'Haryana',
-  'Himachal Pradesh',
-  'Jammu and Kashmir',
-  'Jharkhand',
-  'Karnataka',
-  'Kerala',
-  'Ladakh',
-  'Lakshadweep',
-  'Madhya Pradesh',
-  'Maharashtra',
-  'Manipur',
-  'Meghalaya',
-  'Mizoram',
-  'Nagaland',
-  'Odisha',
-  'Puducherry',
-  'Punjab',
-  'Rajasthan',
-  'Sikkim',
-  'Tamil Nadu',
-  'Telangana',
-  'Tripura',
-  'Uttar Pradesh',
-  'Uttarakhand',
-  'West Bengal',
-])
 
 const SEEDED_ENQUIRIES = [
   {
@@ -151,7 +80,7 @@ const SEEDED_ENQUIRIES = [
     reference: 'CRM-LEAD-2026-00014',
     portal_user: DEMO_USER.email,
     loan_type: 'Balance Transfer',
-    loan_purpose: 'Lower Interest Rate',
+    loan_purpose: 'Balance Transfer',
     amount: 4200000,
     tenure_months: 180,
     city: 'Hyderabad',
@@ -169,7 +98,7 @@ const SEEDED_ENQUIRIES = [
     reference: 'CRM-LEAD-2026-00015',
     portal_user: DEMO_USER.email,
     loan_type: 'Plot',
-    loan_purpose: 'Purchase of Residential Plot',
+    loan_purpose: 'Plot Purchase',
     amount: 2800000,
     tenure_months: 120,
     city: 'Jaipur',
@@ -187,7 +116,7 @@ const SEEDED_ENQUIRIES = [
     reference: 'CRM-LEAD-2026-00016',
     portal_user: DEMO_USER.email,
     loan_type: 'Plot + Construction',
-    loan_purpose: 'Purchase of Plot & Construction',
+    loan_purpose: 'Plot Purchase + Construction',
     amount: 7200000,
     tenure_months: 240,
     city: 'Ahmedabad',
@@ -205,7 +134,7 @@ const SEEDED_ENQUIRIES = [
     reference: 'CRM-LEAD-2026-00017',
     portal_user: DEMO_USER.email,
     loan_type: 'Home Loan',
-    loan_purpose: 'Renovation',
+    loan_purpose: 'Extension / Renovation',
     amount: 1200000,
     tenure_months: 84,
     city: 'Kochi',
@@ -223,7 +152,7 @@ const SEEDED_ENQUIRIES = [
     reference: 'CRM-LEAD-2026-00018',
     portal_user: DEMO_USER.email,
     loan_type: 'Home Loan',
-    loan_purpose: 'Extension',
+    loan_purpose: 'Extension / Renovation',
     amount: 1800000,
     tenure_months: 120,
     city: 'Nagpur',
@@ -404,11 +333,21 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
     if (!city) {
       throw buildHttpError(417, 'Enter your city.')
     }
-    if (!VALID_STATES.has(state)) {
+    if (!isValidIndianState(state)) {
       throw buildHttpError(417, 'Select a valid Indian state or union territory.')
     }
-    if (!VALID_INCOME_PROFILES.has(incomeProfile)) {
+    if (!isValidIncomeProfile(incomeProfile)) {
       throw buildHttpError(417, 'Select a valid income profile.')
+    }
+
+    const contactMethod = String(payload.preferred_contact_method || '').trim()
+    if (contactMethod && !isValidContactMethod(contactMethod)) {
+      throw buildHttpError(417, 'Select a valid preferred contact method.')
+    }
+
+    const contactTime = String(payload.preferred_contact_time || '').trim()
+    if (contactTime && !isValidContactTime(contactTime)) {
+      throw buildHttpError(417, 'Select a valid preferred contact time.')
     }
 
     if (!payload.consent?.accepted) {
@@ -420,6 +359,7 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
       throw buildHttpError(417, `Unknown referral code "${referralCode}". Check the code or leave it blank.`)
     }
 
+    // Mock-only check; production relies on the Frappe backend to define open stages.
     const openCount = enquiries.filter(
       item => item.portal_user === user.email && OPEN_STAGES.has(item.stage)
     ).length

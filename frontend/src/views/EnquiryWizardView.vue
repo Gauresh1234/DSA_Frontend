@@ -1,497 +1,350 @@
 <script setup>
-import { computed, reactive, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import {
+  Check,
+  CircleAlert,
+  CircleCheck,
+  LoaderCircle,
+  LogOut,
+} from '@lucide/vue'
+
 import PortalLayout from '@/components/PortalLayout.vue'
-import { createEnquiry, getApiErrorMessage, getEnquiry, resendEnquiryMobileOtp, saveEnquiry, sendEnquiryMobileOtp, submitEnquiry, verifyEnquiryMobileOtp } from '@/services/api'
-import { isVerifiedForMobile, normalizeMobile, resolveStep0NextAction, resolveStep1State } from '@/services/enquiryVerification'
-import { logoutCustomerSession, readMinimalEnquiryDraft, saveMinimalEnquiryDraft } from '@/services/session'
+import { PORTAL_CONSENT } from '@/config/consent'
+import {
+  CONTACT_METHODS,
+  CONTACT_TIMES,
+  INCOME_PROFILES,
+  INDIAN_STATES,
+  LOAN_TYPES,
+  getPurposesForLoanType,
+  isValidContactMethod,
+  isValidContactTime,
+  isValidIncomeProfile,
+  isValidIndianState,
+  isValidLoanPurpose,
+  isValidLoanType,
+} from '@/config/loanCatalog'
+import {
+  createEnquiry,
+  getApiErrorMessage,
+  getCurrentCustomer,
+} from '@/services/api'
+import { logoutCustomerSession } from '@/services/session'
 
 const route = useRoute()
 const router = useRouter()
 
-const steps = [
-  'Loan need', 'Verify and consent', 'About you', 'PAN details', 'Work and income',
-  'Property', 'Co-applicants', 'Documents', 'Eligibility and lender', 'Review and submit', 'Submitted',
+const STEPS = [
+  { key: 'loan', title: 'Loan requirement' },
+  { key: 'profile', title: 'Your profile & preferences' },
+  { key: 'review', title: 'Review & submit' },
 ]
-const currentStep = ref(0)
-const enquiryId = ref(route.query.id ? String(route.query.id) : '')
-const saving = ref(false)
-const saveMessage = ref('Your progress saves as you go.')
-const saveError = ref('')
-const formError = ref('')
+
+const step = ref(0)
+const loadingProfile = ref(true)
+const submitting = ref(false)
 const loggingOut = ref(false)
+const customer = ref(null)
+
+const errorMessage = ref('')
 const logoutError = ref('')
-const submitComplete = ref(false)
-const uploadedFiles = ref([])
-const otpCode = ref('')
-const otpSent = ref(false)
-const verifiedMobile = ref('')
-const lastOtpMobile = ref('')
-const SAVE_DEBOUNCE_MS = 2000
-let saveTimer = null
-let isUnmounted = false
-let isLoggingOut = false
-let hydrating = false
-let persistQueue = Promise.resolve()
-const products = [
-  { name: 'Home loan', detail: 'Buy, build or extend a home' },
-  { name: 'Loan against property', detail: 'Borrow against a property you own' },
-  { name: 'Balance transfer', detail: 'Move your home loan, add a top-up' },
-  { name: 'Personal loan', detail: 'Unsecured, quick disbursal' },
-  { name: 'Business loan', detail: 'Term loan for your business' },
-  { name: 'Working capital', detail: 'Cash credit or overdraft' },
-  { name: 'Vehicle loan', detail: 'New or used car or two-wheeler' },
-  { name: 'Gold loan', detail: 'Against gold jewellery' },
-  { name: 'Education loan', detail: 'Study in India or abroad' },
-]
+const submittedEnquiry = ref(null)
+
 const form = reactive({
-  product: 'Home loan', amount: '50', tenure: '20', city: '', mobile: '', referral: '',
-  firstName: '', lastName: '', email: '', employment: '', employer: '', income: '',
-  propertyName: '', propertyValue: '', coApplicant: '', documents: '', lender: '',
-  consent: false, confirmed: false, phoneVerified: false,
+  loan_type: LOAN_TYPES[0],
+  loan_purpose: getPurposesForLoanType(LOAN_TYPES[0])[0] || '',
+  amount: '',
+  years: '',
+  city: '',
+  state: '',
+  income_profile: '',
+  preferred_contact_method: '',
+  preferred_contact_time: '',
+  referral_code: '',
+  consentAccepted: false,
 })
 
-const stepFields = {
-  1: [],
-  2: [
-    { key: 'firstName', label: 'First name', placeholder: 'As on PAN card' },
-    { key: 'lastName', label: 'Last name', placeholder: 'As on PAN card' },
-    { key: 'email', label: 'Email address', placeholder: 'you@example.com', type: 'email' },
-  ],
-  3: [{ key: 'documents', label: 'PAN number', placeholder: 'Enter your PAN' }],
-  4: [
-    { key: 'employment', label: 'Employment type', placeholder: 'Salaried or self-employed' },
-    { key: 'employer', label: 'Employer or business name', placeholder: 'Organisation name' },
-    { key: 'income', label: 'Monthly net income (₹)', placeholder: 'e.g. 118000', type: 'number' },
-  ],
-  5: [
-    { key: 'propertyName', label: 'Property or project name', placeholder: 'e.g. Sea View Residency' },
-    { key: 'propertyValue', label: 'Property value (₹)', placeholder: 'e.g. 8500000', type: 'number' },
-  ],
-  6: [{ key: 'coApplicant', label: 'Co-applicant name (optional)', placeholder: 'Add a co-applicant' }],
-  7: [],
-  8: [{ key: 'lender', label: 'Preferred lender (optional)', placeholder: 'Choose a lender' }],
-  9: [],
-  10: [],
+const fieldErrors = reactive({
+  loan_type: '',
+  loan_purpose: '',
+  amount: '',
+  years: '',
+  city: '',
+  state: '',
+  income_profile: '',
+  preferred_contact_method: '',
+  preferred_contact_time: '',
+  consentAccepted: '',
+})
+
+const availablePurposes = computed(() => getPurposesForLoanType(form.loan_type))
+
+const fullName = computed(() => {
+  if (!customer.value) return ''
+  return `${customer.value.firstName || ''} ${customer.value.lastName || ''}`.trim() || customer.value.email || ''
+})
+
+const tenureMonths = computed(() => {
+  const yrs = Number(form.years)
+  if (!Number.isInteger(yrs) || yrs < 1 || yrs > 30) return 0
+  return yrs * 12
+})
+
+const rupeeFormatter = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+})
+
+function formatRupees(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num) || num <= 0) return '₹0'
+  return rupeeFormatter.format(Math.round(num))
 }
 
-const activeFields = computed(() => stepFields[currentStep.value] || [])
-const requiresProperty = computed(() => ['Home loan', 'Loan against property', 'Balance transfer'].includes(form.product))
-const isMobileVerified = computed(() => isVerifiedForMobile({
-  phoneVerified: form.phoneVerified,
-  mobile: form.mobile,
-  verifiedMobile: verifiedMobile.value,
-}))
-const step0Action = computed(() => resolveStep0NextAction({
-  phoneVerified: form.phoneVerified,
-  mobile: form.mobile,
-  verifiedMobile: verifiedMobile.value,
-  consent: form.consent,
-}))
-const step1State = computed(() => resolveStep1State({
-  phoneVerified: form.phoneVerified,
-  mobile: form.mobile,
-  verifiedMobile: verifiedMobile.value,
-  otpSent: otpSent.value,
-}))
-const progressPercent = computed(() => {
-  if (currentStep.value >= 10) return 100
-  const partial = stepCompletion(currentStep.value)
-  return Math.min(100, Math.round(((currentStep.value + partial) / 10) * 100))
-})
-const monthlyEmi = computed(() => {
-  const principal = (Number(form.amount) || 0) * 100000
-  const months = (Number(form.tenure) || 1) * 12
-  const rate = 0.084 / 12
-  const payment = principal && months ? principal * rate * (1 + rate) ** months / ((1 + rate) ** months - 1) : 0
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(payment)
-})
-
-function stepCompletion(index) {
-  if (index === 0) {
-    const required = [form.product, form.amount, form.tenure, form.city, form.mobile]
-    const completed = required.filter(value => String(value ?? '').trim()).length
-    return completed / required.length
+watch(
+  () => form.loan_type,
+  newType => {
+    fieldErrors.loan_type = ''
+    fieldErrors.loan_purpose = ''
+    const valid = getPurposesForLoanType(newType)
+    if (!valid.includes(form.loan_purpose)) {
+      form.loan_purpose = valid.length === 1 ? valid[0] : ''
+    }
   }
-  if (index === 1) return (Number(form.consent) + Number(form.phoneVerified)) / 2
-  if (index === 5 && !requiresProperty.value) return 1
-  if (index === 9) return form.confirmed ? 1 : 0
-  if (index === 7) return Math.min(1, uploadedFiles.value.length / 3)
-  const fields = stepFields[index] || []
-  if (!fields.length) return 0
-  return fields.filter(field => String(form[field.key] ?? '').trim()).length / fields.length
+)
+
+function clearFieldError(field) {
+  fieldErrors[field] = ''
 }
 
-function validateCurrentStep() {
-  formError.value = ''
-  if (currentStep.value === 0) {
-    if (!form.product || Number(form.amount) <= 0 || Number(form.tenure) < 1 || !form.city.trim() || !/^\d{10}$/.test(normalizeMobile(form.mobile))) {
-      formError.value = 'Choose a loan, enter an amount and tenure, and add a city and valid 10-digit mobile number.'
-      return false
-    }
-  } else if (currentStep.value === 1) {
-    if (!form.consent) {
-      formError.value = 'Please give consent to continue.'
-      return false
-    }
-    if (!isMobileVerified.value && !/^\d{6}$/.test(otpCode.value)) {
-      formError.value = 'Enter the six-digit verification code.'
-      return false
-    }
-  } else if (currentStep.value === 2 && (!form.firstName.trim() || !form.lastName.trim() || !/^\S+@\S+\.\S+$/.test(form.email))) {
-    formError.value = 'Enter your first name, last name and a valid email address.'
-    return false
-  } else if (currentStep.value === 3 && !/^[A-Z]{5}\d{4}[A-Z]$/i.test(form.documents.trim())) {
-    formError.value = 'Enter a valid PAN number to continue.'
-    return false
-  } else if (currentStep.value === 4 && (!form.employment.trim() || !form.employer.trim() || Number(form.income) <= 0)) {
-    formError.value = 'Enter your employment type, employer and monthly income.'
-    return false
-  } else if (currentStep.value === 5 && requiresProperty.value && (!form.propertyName.trim() || Number(form.propertyValue) <= 0)) {
-    formError.value = 'Enter the property or project name and its value.'
-    return false
-  } else if (currentStep.value === 7 && uploadedFiles.value.length === 0) {
-    formError.value = 'Upload at least one supporting document to continue.'
-    return false
-  } else if (currentStep.value === 9 && !form.confirmed) {
-    formError.value = 'Please confirm the details before submitting.'
-    return false
+function applyCalculatorQuery() {
+  const queryType = String(route.query.loan_type || '').trim()
+  if (isValidLoanType(queryType)) {
+    form.loan_type = queryType
+    const purposes = getPurposesForLoanType(queryType)
+    form.loan_purpose = purposes.length === 1 ? purposes[0] : ''
   }
-  return true
+
+  const queryAmount = Number(route.query.amount)
+  if (Number.isFinite(queryAmount) && queryAmount > 0) {
+    form.amount = String(Math.round(queryAmount))
+  }
+
+  const queryYears = Number(route.query.years)
+  if (Number.isInteger(queryYears) && queryYears >= 1 && queryYears <= 30) {
+    form.years = String(queryYears)
+  }
 }
 
-function cancelPendingSave() {
-  clearTimeout(saveTimer)
-  saveTimer = null
+async function loadCustomerProfile() {
+  loadingProfile.value = true
+  try {
+    const me = await getCurrentCustomer()
+    if (!me?.success || !me.customer) {
+      await router.replace({ name: 'Login', query: { redirect: '/enquiries/new' } })
+      return
+    }
+    customer.value = me.customer
+  } catch (error) {
+    errorMessage.value = getApiErrorMessage(
+      error,
+      'We could not verify your customer session. Please refresh or log in again.'
+    )
+  } finally {
+    loadingProfile.value = false
+  }
 }
 
-function serializeFormSnapshot() {
-  return JSON.stringify({ ...form })
-}
+function validateStepOne() {
+  fieldErrors.loan_type = ''
+  fieldErrors.loan_purpose = ''
+  fieldErrors.amount = ''
+  fieldErrors.years = ''
 
-function serializeDocumentsSnapshot() {
-  return JSON.stringify(
-    uploadedFiles.value.map(file => ({
-      name: file.name,
-      type: file.type,
-      size: file.size,
-      dataUrl: file.dataUrl,
-    }))
+  if (!isValidLoanType(form.loan_type)) {
+    fieldErrors.loan_type = 'Select a loan type.'
+  }
+
+  if (!isValidLoanPurpose(form.loan_type, form.loan_purpose)) {
+    fieldErrors.loan_purpose = 'Select a loan purpose.'
+  }
+
+  const amountValue = Number(form.amount)
+  if (!String(form.amount).trim() || !Number.isFinite(amountValue) || amountValue <= 0) {
+    fieldErrors.amount = 'Enter a loan amount greater than ₹0.'
+  }
+
+  const yearsValue = Number(form.years)
+  if (!String(form.years).trim() || !Number.isInteger(yearsValue) || yearsValue < 1 || yearsValue > 30) {
+    fieldErrors.years = 'Enter a tenure between 1 and 30 years (12 to 360 months).'
+  }
+
+  return !(
+    fieldErrors.loan_type ||
+    fieldErrors.loan_purpose ||
+    fieldErrors.amount ||
+    fieldErrors.years
   )
 }
 
-let lastSavedFormSnapshot = serializeFormSnapshot()
-let lastSavedStep = 0
-let lastSavedDocumentsSnapshot = serializeDocumentsSnapshot()
+function validateStepTwo() {
+  fieldErrors.city = ''
+  fieldErrors.state = ''
+  fieldErrors.income_profile = ''
+  fieldErrors.preferred_contact_method = ''
+  fieldErrors.preferred_contact_time = ''
 
-function markSnapshotSaved({
-  formSnapshot = serializeFormSnapshot(),
-  step = currentStep.value,
-  documentsSnapshot = serializeDocumentsSnapshot(),
-} = {}) {
-  lastSavedFormSnapshot = formSnapshot
-  lastSavedStep = step
-  lastSavedDocumentsSnapshot = documentsSnapshot
-}
+  if (!String(form.city || '').trim()) {
+    fieldErrors.city = 'Enter your city.'
+  }
 
-function hasUnsavedChanges() {
-  return (
-    serializeFormSnapshot() !== lastSavedFormSnapshot ||
-    currentStep.value !== lastSavedStep ||
-    serializeDocumentsSnapshot() !== lastSavedDocumentsSnapshot
+  if (!isValidIndianState(form.state)) {
+    fieldErrors.state = 'Select your state or union territory.'
+  }
+
+  if (!isValidIncomeProfile(form.income_profile)) {
+    fieldErrors.income_profile = 'Select your income profile.'
+  }
+
+  if (form.preferred_contact_method && !isValidContactMethod(form.preferred_contact_method)) {
+    fieldErrors.preferred_contact_method = 'Select a valid contact method.'
+  }
+
+  if (form.preferred_contact_time && !isValidContactTime(form.preferred_contact_time)) {
+    fieldErrors.preferred_contact_time = 'Select a valid contact time.'
+  }
+
+  return !(
+    fieldErrors.city ||
+    fieldErrors.state ||
+    fieldErrors.income_profile ||
+    fieldErrors.preferred_contact_method ||
+    fieldErrors.preferred_contact_time
   )
 }
 
-function persistEnquiry({ createIfMissing = false } = {}) {
-  cancelPendingSave()
-  persistQueue = persistQueue.catch(() => {}).then(async () => {
-    cancelPendingSave()
-    if (isUnmounted || isLoggingOut) return null
-    if (submitComplete.value) return { id: enquiryId.value }
-    if (enquiryId.value && !hasUnsavedChanges()) {
-      return { id: enquiryId.value }
-    }
-    if (!enquiryId.value && !createIfMissing && !hasUnsavedChanges()) {
-      return null
-    }
-    saving.value = true
-    saveError.value = ''
-    saveMessage.value = 'Saving your enquiry…'
-    const formSnapshot = serializeFormSnapshot()
-    const stepSnapshot = currentStep.value
-    const docsSnapshot = serializeDocumentsSnapshot()
-    const includeDocuments = !enquiryId.value
-      ? uploadedFiles.value.length > 0
-      : docsSnapshot !== lastSavedDocumentsSnapshot
-    const payload = {
-      formData: JSON.parse(formSnapshot),
-      currentStep: stepSnapshot,
-    }
-    if (includeDocuments) {
-      payload.documents = uploadedFiles.value
-    }
-    try {
-      const saved = enquiryId.value
-        ? await saveEnquiry(enquiryId.value, payload)
-        : await createEnquiry(payload)
-      if (isUnmounted || isLoggingOut) return saved
-      enquiryId.value = String(saved.id)
-      markSnapshotSaved({
-        formSnapshot,
-        step: stepSnapshot,
-        documentsSnapshot: includeDocuments ? docsSnapshot : lastSavedDocumentsSnapshot,
-      })
-      saveMessage.value = 'Saved just now'
-      if (String(route.query.id || '') !== enquiryId.value) {
-        router.replace({ query: { ...route.query, id: enquiryId.value } })
-      }
-      saveMinimalEnquiryDraft({ id: enquiryId.value, currentStep: currentStep.value })
-      return saved
-    } catch (error) {
-      saveError.value = getApiErrorMessage(error, 'Could not save to FinConnect. Keep this page open and try saving again.')
-      saveMessage.value = 'Not saved to account'
-      throw error
-    } finally {
-      saving.value = false
-    }
+function goNext() {
+  errorMessage.value = ''
+
+  if (step.value === 0) {
+    if (!validateStepOne()) return
+    step.value = 1
+    return
+  }
+
+  if (step.value === 1) {
+    if (!validateStepTwo()) return
+    step.value = 2
+  }
+}
+
+function goBack() {
+  errorMessage.value = ''
+  if (step.value > 0) {
+    step.value -= 1
+  }
+}
+
+function jumpToStep(targetStep) {
+  errorMessage.value = ''
+  if (targetStep === step.value) return
+  if (targetStep < step.value) {
+    step.value = targetStep
+    return
+  }
+  if (targetStep >= 1 && !validateStepOne()) return
+  if (targetStep >= 2 && !validateStepTwo()) return
+  step.value = targetStep
+}
+
+async function handleSubmit() {
+  if (submitting.value) return
+
+  errorMessage.value = ''
+  fieldErrors.consentAccepted = ''
+
+  if (!validateStepOne()) {
+    step.value = 0
+    return
+  }
+  if (!validateStepTwo()) {
+    step.value = 1
+    return
+  }
+  if (!form.consentAccepted) {
+    fieldErrors.consentAccepted = 'Tick the consent box before submitting your enquiry.'
+    return
+  }
+
+  const payload = {
+    loan_type: form.loan_type,
+    loan_purpose: form.loan_purpose,
+    amount: Math.round(Number(form.amount)),
+    tenure_months: Number(form.years) * 12,
+    city: form.city.trim(),
+    state: form.state,
+    income_profile: form.income_profile,
+    consent: {
+      accepted: true,
+      version: PORTAL_CONSENT.version,
+    },
+  }
+
+  if (form.preferred_contact_method) {
+    payload.preferred_contact_method = form.preferred_contact_method
+  }
+  if (form.preferred_contact_time) {
+    payload.preferred_contact_time = form.preferred_contact_time
+  }
+  const cleanReferral = form.referral_code.trim()
+  if (cleanReferral) {
+    payload.referral_code = cleanReferral
+  }
+
+  submitting.value = true
+
+  try {
+    submittedEnquiry.value = await createEnquiry(payload)
+  } catch (error) {
+    errorMessage.value = getApiErrorMessage(
+      error,
+      'Unable to submit your enquiry. Please check your details and try again.'
+    )
+  } finally {
+    submitting.value = false
+  }
+}
+
+function startAnotherEnquiry() {
+  submittedEnquiry.value = null
+  errorMessage.value = ''
+  step.value = 0
+  form.loan_type = LOAN_TYPES[0]
+  form.loan_purpose = ''
+  form.amount = ''
+  form.years = ''
+  form.city = ''
+  form.state = ''
+  form.income_profile = ''
+  form.preferred_contact_method = ''
+  form.preferred_contact_time = ''
+  form.referral_code = ''
+  form.consentAccepted = false
+  Object.keys(fieldErrors).forEach(key => {
+    fieldErrors[key] = ''
   })
-  return persistQueue
-}
-
-function scheduleSave() {
-  if (hydrating || isUnmounted || isLoggingOut || submitComplete.value) return
-  if (!hasUnsavedChanges()) {
-    cancelPendingSave()
-    return
-  }
-  saveError.value = ''
-  if (enquiryId.value) {
-    saveMinimalEnquiryDraft({ id: enquiryId.value, currentStep: currentStep.value })
-  }
-  saveMessage.value = 'Unsaved changes'
-  cancelPendingSave()
-  saveTimer = setTimeout(() => { persistEnquiry().catch(() => {}) }, SAVE_DEBOUNCE_MS)
-}
-
-async function restoreDraft(saved = readMinimalEnquiryDraft()) {
-  const targetId = route.query.id ? String(route.query.id) : (route.query.resume === '1' && saved?.id ? saved.id : '')
-
-  if (targetId) {
-    try {
-      const record = await getEnquiry(targetId)
-      hydrating = true
-      enquiryId.value = String(record.id)
-      Object.assign(form, record.formData || {})
-      uploadedFiles.value = record.documents || []
-      submitComplete.value = record.status !== 'draft'
-      if (submitComplete.value) {
-        currentStep.value = 10
-        saveMessage.value = 'Enquiry submitted'
-      } else {
-        currentStep.value = record.currentStep ?? 0
-        if (route.query.edit !== undefined) {
-          const editStepBySection = [0, 2, 3, 4, 5, 6, 7, 8]
-          currentStep.value = editStepBySection[Number(route.query.edit)] ?? 0
-        }
-        saveMessage.value = 'Saved to your account'
-      }
-      verifiedMobile.value = record.formData?.phoneVerified === true ? normalizeMobile(record.formData.mobile) : ''
-      otpSent.value = false
-      lastOtpMobile.value = ''
-      markSnapshotSaved({
-        formSnapshot: serializeFormSnapshot(),
-        step: currentStep.value,
-        documentsSnapshot: serializeDocumentsSnapshot(),
-      })
-      await nextTick()
-      hydrating = false
-    } catch (error) {
-      hydrating = false
-      if (error.response?.status === 401) {
-        router.replace({ name: 'Login', query: { redirect: route.fullPath } })
-        return
-      }
-      saveError.value = getApiErrorMessage(error, 'Could not load this enquiry.')
-    }
-    return
-  }
-
-  if (route.query.edit !== undefined) {
-    hydrating = true
-    const editStepBySection = [0, 2, 3, 4, 5, 6, 7, 8]
-    currentStep.value = editStepBySection[Number(route.query.edit)] ?? 0
-    markSnapshotSaved()
-    await nextTick()
-    hydrating = false
-  }
-}
-
-async function nextStep() {
-  if (currentStep.value === 0) {
-    if (!validateCurrentStep()) return
-    if (step0Action.value.action === 'continue') {
-      currentStep.value = step0Action.value.nextStep
-      await persistEnquiry().catch(() => {})
-      if (route.query.edit !== undefined && enquiryId.value) {
-        await router.replace({ query: { id: enquiryId.value } })
-      }
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-      return
-    }
-    await sendMobileCode()
-    return
-  }
-  if (currentStep.value === 1) {
-    if (step1State.value.mode === 'verified') {
-      if (!validateCurrentStep()) return
-      currentStep.value = 2
-      await persistEnquiry().catch(() => {})
-      if (route.query.edit !== undefined && enquiryId.value) {
-        await router.replace({ query: { id: enquiryId.value } })
-      }
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-      return
-    }
-    if (step1State.value.mode === 'needs_otp') {
-      await sendMobileCode()
-      return
-    }
-    await verifyMobileCode()
-    return
-  }
-  if (!validateCurrentStep()) return
-  if (currentStep.value === 9) {
-    try {
-      const saved = await persistEnquiry({ createIfMissing: true })
-      const targetId = saved?.id || enquiryId.value
-      const submitted = await submitEnquiry(targetId)
-      cancelPendingSave()
-      hydrating = true
-      submitComplete.value = true
-      currentStep.value = 10
-      markSnapshotSaved()
-      await nextTick()
-      hydrating = false
-      saveMessage.value = 'Enquiry submitted'
-      saveMinimalEnquiryDraft({ id: submitted.id, currentStep: 10 })
-    } catch (error) {
-      hydrating = false
-      formError.value = getApiErrorMessage(error, 'Unable to submit the enquiry. Please try again.')
-      return
-    }
-  } else if (currentStep.value < steps.length - 1) {
-    currentStep.value += 1
-    await persistEnquiry().catch(() => {})
-  }
-  if (route.query.edit !== undefined && enquiryId.value) {
-    await router.replace({ query: { id: enquiryId.value } })
-  }
-  window.scrollTo({ top: 0, behavior: 'smooth' })
-}
-
-async function sendMobileCode() {
-  if (!/^\d{10}$/.test(normalizeMobile(form.mobile))) {
-    formError.value = 'Enter a valid 10-digit mobile number first.'
-    return
-  }
-  if (currentStep.value === 0 && !validateCurrentStep()) return
-  formError.value = ''
-  try {
-    const saved = await persistEnquiry({ createIfMissing: true })
-    const result = await sendEnquiryMobileOtp(saved.id)
-    if (result.alreadyVerified) {
-      hydrating = true
-      form.phoneVerified = true
-      verifiedMobile.value = normalizeMobile(form.mobile)
-      otpSent.value = false
-      lastOtpMobile.value = ''
-      await nextTick()
-      hydrating = false
-      currentStep.value = form.consent ? 2 : 1
-      await persistEnquiry()
-      saveMessage.value = result.message
-      return
-    }
-    otpSent.value = true
-    lastOtpMobile.value = normalizeMobile(form.mobile)
-    currentStep.value = 1
-    await persistEnquiry()
-    saveMessage.value = result.message
-  } catch (error) {
-    hydrating = false
-    formError.value = getApiErrorMessage(error, 'Unable to send the verification code.')
-  }
-}
-
-async function verifyMobileCode() {
-  if (!validateCurrentStep()) return
-  formError.value = ''
-  try {
-    const result = await verifyEnquiryMobileOtp(enquiryId.value, otpCode.value)
-    const currentConsent = form.consent
-    hydrating = true
-    Object.assign(form, result.enquiry.formData || {}, {
-      phoneVerified: true,
-      consent: currentConsent || Boolean(result.enquiry.formData?.consent),
-    })
-    verifiedMobile.value = normalizeMobile(form.mobile)
-    otpSent.value = false
-    lastOtpMobile.value = ''
-    otpCode.value = ''
-    await nextTick()
-    hydrating = false
-    currentStep.value = 2
-    await persistEnquiry()
-  } catch (error) {
-    hydrating = false
-    formError.value = getApiErrorMessage(error, 'Unable to verify the code.')
-  }
-}
-
-async function resendMobileCode() {
-  formError.value = ''
-  try {
-    const result = await resendEnquiryMobileOtp(enquiryId.value)
-    otpSent.value = true
-    saveMessage.value = result.message
-  } catch (error) {
-    formError.value = getApiErrorMessage(error, 'Unable to resend the verification code.')
-  }
-}
-
-async function previousStep() {
-  if (currentStep.value > 0 && !submitComplete.value) {
-    currentStep.value -= 1
-    await persistEnquiry().catch(() => {})
-  }
-}
-
-async function goToStep(index) {
-  if (index === currentStep.value || index > currentStep.value || submitComplete.value) return
-  currentStep.value = index
-  await persistEnquiry().catch(() => {})
-}
-
-async function saveAndExit() {
-  if (!submitComplete.value) {
-    await persistEnquiry().catch(() => {})
-  }
-  router.push({ name: 'CustomerDashboard' })
 }
 
 async function handleLogout() {
   if (loggingOut.value) return
   loggingOut.value = true
-  isLoggingOut = true
   logoutError.value = ''
-  cancelPendingSave()
+
   try {
-    const result = await logoutCustomerSession({
-      router,
-      beforeLogout: cancelPendingSave,
-    })
+    const result = await logoutCustomerSession({ router })
     if (!result.ok) {
-      isLoggingOut = false
       logoutError.value = result.message
     }
   } finally {
@@ -499,225 +352,454 @@ async function handleLogout() {
   }
 }
 
-function readFile(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`))
-    reader.readAsDataURL(file)
-  })
-}
-
-async function addDocuments(event) {
-  if (submitComplete.value) return
-  formError.value = ''
-  const selected = Array.from(event.target.files || [])
-  event.target.value = ''
-  const allowedTypes = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp']
-  const totalSize = uploadedFiles.value.reduce((sum, file) => sum + file.size, 0) + selected.reduce((sum, file) => sum + file.size, 0)
-  if (selected.some(file => !allowedTypes.includes(file.type) || file.size > 5 * 1024 * 1024) || totalSize > 5 * 1024 * 1024) {
-    formError.value = 'Choose PDF, PNG, JPEG or WebP files with 5 MB total size or less.'
-    return
-  }
-  try {
-    const additions = await Promise.all(selected.map(async file => ({
-      name: file.name,
-      type: file.type,
-      size: file.size,
-      dataUrl: await readFile(file),
-    })))
-    uploadedFiles.value = [...uploadedFiles.value, ...additions]
-    if (enquiryId.value) {
-      await persistEnquiry()
-    } else {
-      scheduleSave()
-    }
-  } catch (error) {
-    formError.value = getApiErrorMessage(error, error.message || 'The selected files could not be attached.')
-  }
-}
-
-watch(() => form.mobile, (value) => {
-  if (hydrating) return
-  const normalized = normalizeMobile(value)
-  if (verifiedMobile.value && normalized !== verifiedMobile.value) {
-    form.phoneVerified = false
-    verifiedMobile.value = ''
-    otpSent.value = false
-    lastOtpMobile.value = ''
-    otpCode.value = ''
-  } else if (!isMobileVerified.value && otpSent.value && normalized !== lastOtpMobile.value) {
-    otpSent.value = false
-    lastOtpMobile.value = ''
-    otpCode.value = ''
-  }
-})
-watch(form, scheduleSave, { deep: true })
-onMounted(async () => {
-  const savedDraft = readMinimalEnquiryDraft()
-  if (route.query.resume === '1' || route.query.edit || route.query.id) {
-    await restoreDraft(savedDraft)
-  } else {
-    hydrating = true
-    if (products.some(item => item.name === route.query.product)) form.product = String(route.query.product)
-    if (route.query.amount && Number(route.query.amount) > 0) form.amount = String(route.query.amount)
-    if (route.query.tenure && Number(route.query.tenure) > 0) form.tenure = String(route.query.tenure)
-    markSnapshotSaved()
-    await nextTick()
-    hydrating = false
-  }
-})
-
-onBeforeUnmount(() => {
-  isUnmounted = true
-  cancelPendingSave()
+onMounted(() => {
+  applyCalculatorQuery()
+  loadCustomerProfile()
 })
 </script>
 
 <template>
-  <PortalLayout context="Loan enquiry" home-to="/dashboard">
+  <PortalLayout context="New loan enquiry" home-to="/dashboard">
     <template #actions>
-      <button v-if="!submitComplete" type="button" class="fc-btn fc-btn--secondary" @click="saveAndExit">Save and resume later</button>
+      <span v-if="fullName" class="fc-header__who">{{ fullName }}</span>
       <RouterLink to="/dashboard" class="fc-btn fc-btn--secondary">My enquiries</RouterLink>
       <button type="button" class="fc-btn fc-btn--secondary" :disabled="loggingOut" @click="handleLogout">
+        <LoaderCircle v-if="loggingOut" class="fc-spin" :size="16" aria-hidden="true" />
+        <LogOut v-else :size="16" aria-hidden="true" />
         {{ loggingOut ? 'Logging out…' : 'Log out' }}
       </button>
     </template>
 
-    <template #nav>
-      <div class="fc-nav__summary">
-        <span class="fc-note">APPLYING FOR</span>
-        <strong class="fc-nav__summary-title">{{ form.product }}</strong>
-        <span class="fc-nav__summary-meta">₹{{ form.amount || '0' }} lakh · {{ form.tenure || '0' }} years</span>
+    <template v-if="!submittedEnquiry" #nav>
+      <div class="fc-card fc-nav__summary">
+        <span class="fc-nav__summary-label">New enquiry</span>
+        <strong class="fc-nav__summary-title">{{ form.loan_type }}</strong>
+        <span class="fc-nav__summary-meta">
+          <template v-if="Number(form.amount) > 0">{{ formatRupees(form.amount) }}</template>
+          <template v-if="Number(form.amount) > 0 && tenureMonths"> · </template>
+          <template v-if="tenureMonths">{{ form.years }} {{ Number(form.years) === 1 ? 'year' : 'years' }}</template>
+        </span>
       </div>
-      <ol class="fc-pstep-list enquiry-steps">
-        <li v-for="(step, index) in steps" :key="step">
-          <button type="button" class="fc-pstep" :class="{ 'is-current': currentStep === index, 'is-done': currentStep > index || (currentStep === index && stepCompletion(index) === 1) }" :disabled="index > currentStep || submitComplete" @click="goToStep(index)">
-            <span class="fc-pstep__dot">{{ index + 1 }}</span><span class="fc-pstep__text"><span class="fc-pstep__title">{{ step }}</span></span>
+
+      <ol class="fc-steps" aria-label="Enquiry steps">
+        <li v-for="(item, index) in STEPS" :key="item.key">
+          <button
+            type="button"
+            class="fc-step"
+            :class="{
+              'is-current': step === index,
+              'is-done': step > index,
+            }"
+            :aria-current="step === index ? 'step' : undefined"
+            @click="jumpToStep(index)"
+          >
+            <span class="fc-step__dot">
+              <Check v-if="step > index" :size="14" :stroke-width="3" aria-hidden="true" />
+              <template v-else>{{ index + 1 }}</template>
+            </span>
+            <span>{{ item.title }}</span>
           </button>
         </li>
       </ol>
-      <p class="fc-note enquiry-save-note">Your progress saves as you go. Steps change with the product you choose.</p>
+
+      <p class="fc-note">Your answers stay only on this page until you submit.</p>
     </template>
 
-    <div class="enquiry-form">
-      <div class="enquiry-progress-status">
-        <div class="enquiry-progress-status__labels"><span>{{ progressPercent }}% complete</span><span>{{ saveMessage }}</span></div>
-        <div class="fc-progress" role="progressbar" :aria-valuenow="progressPercent" aria-valuemin="0" aria-valuemax="100" :aria-label="`Enquiry ${progressPercent}% complete`"><span :style="{ width: `${progressPercent}%` }"></span></div>
-      </div>
-      <div v-if="logoutError" class="fc-alert fc-alert--error" role="alert">{{ logoutError }}</div>
-      <div v-if="saveError" class="fc-alert fc-alert--error" role="alert">{{ saveError }}</div>
-      <div v-if="formError" class="fc-alert fc-alert--error" role="alert">{{ formError }}</div>
-      <div class="fc-kicker">STEP {{ currentStep + 1 }} OF {{ steps.length }}</div>
-      <h1 class="fc-h1">{{ currentStep === 0 ? 'What do you need the loan for?' : steps[currentStep] }}</h1>
-      <p class="fc-lead">{{ currentStep === 0 ? 'Pick a product. The steps on the left change to match it.' : 'Add your details to keep your enquiry moving. You can save and come back at any time.' }}</p>
-
-      <div v-if="currentStep === 0" class="fc-stack-m enquiry-first-step">
-        <div class="enquiry-products">
-          <button v-for="item in products" :key="item.name" type="button" class="fc-tile enquiry-product" :class="{ 'is-on': form.product === item.name }" @click="form.product = item.name">
-            <strong>{{ item.name }}</strong><span>{{ item.detail }}</span>
-          </button>
-        </div>
-        <div class="fc-grid-3">
-          <div class="fc-field"><label class="fc-label" for="enquiry-amount">Loan amount (₹ lakh)</label><input id="enquiry-amount" v-model="form.amount" class="fc-input" type="number" min="1"></div>
-          <div class="fc-field"><label class="fc-label" for="enquiry-tenure">Tenure (years)</label><input id="enquiry-tenure" v-model="form.tenure" class="fc-input" type="number" min="1" max="30"></div>
-          <div class="fc-field"><label class="fc-label" for="enquiry-city">City or PIN code</label><input id="enquiry-city" v-model="form.city" class="fc-input" placeholder="e.g. 400703"></div>
-          <div class="fc-field"><label class="fc-label" for="enquiry-mobile">Mobile number</label><input id="enquiry-mobile" v-model="form.mobile" class="fc-input" inputmode="numeric" autocomplete="tel-national" placeholder="10-digit mobile"><small class="fc-note">India country code +91 is used for SMS verification.</small></div>
-          <div class="fc-field"><label class="fc-label" for="enquiry-referral">Referral or partner code (optional)</label><input id="enquiry-referral" v-model="form.referral" class="fc-input" placeholder="Enter partner code"></div>
-        </div>
-        <div class="enquiry-emi"><span>Indicative EMI at 8.40% (sample) for {{ form.tenure || 0 }} years</span><strong>{{ monthlyEmi }} a month</strong></div>
+    <div class="fc-stack">
+      <div v-if="logoutError" class="fc-alert fc-alert--error" role="alert">
+        <CircleAlert :size="18" aria-hidden="true" />
+        <p>{{ logoutError }}</p>
       </div>
 
-      <div v-else-if="currentStep === 9" class="fc-stack-m enquiry-step-content">
-        <div class="fc-card fc-card--soft fc-stack-s">
-          <strong>Review your enquiry</strong>
-          <p>{{ form.product }} · ₹{{ form.amount }} lakh · {{ form.tenure }} years</p>
-          <p>{{ form.city || 'City not added' }} · {{ form.mobile || 'Mobile not added' }}</p>
-          <p>Indicative EMI: {{ monthlyEmi }} a month</p>
-        </div>
-        <label class="fc-check"><input v-model="form.confirmed" type="checkbox"><span>I confirm these details are accurate and agree to the terms of this enquiry.</span></label>
-      </div>
-      <div v-else-if="currentStep < 9" class="fc-stack-m enquiry-step-content">
-        <div
-          v-if="currentStep === 1"
-          class="fc-alert"
-          :class="step1State.mode === 'verified' ? 'fc-alert--success' : 'fc-alert--info'"
-          :role="step1State.mode === 'verified' ? 'status' : undefined"
-        >
-          <p>{{ step1State.notice }}</p>
-        </div>
-        <label v-for="field in activeFields" :key="field.key" v-show="currentStep !== 5 || requiresProperty" class="fc-field">
-          <span class="fc-label">{{ field.label }}</span>
-          <input v-model="form[field.key]" class="fc-input" :type="field.type || 'text'" :placeholder="field.placeholder">
-        </label>
-        <div v-if="currentStep === 5 && !requiresProperty" class="fc-card fc-card--soft"><strong>No property details needed</strong><p>This loan product can continue without property information.</p></div>
-        <label v-if="currentStep === 1 && step1State.showCodeField" class="fc-field"><span class="fc-label">Six-digit verification code</span><input v-model="otpCode" class="fc-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Enter the code sent by SMS"></label>
-        <label v-if="currentStep === 1" class="fc-check"><input v-model="form.consent" type="checkbox"><span>I agree to be contacted about this enquiry and consent to verification.</span></label>
-        <button v-if="currentStep === 1 && step1State.showResendButton" type="button" class="fc-link enquiry-resend" @click="resendMobileCode">Resend code</button>
-        <div v-if="currentStep === 3" class="fc-alert fc-alert--info"><p>Enter your 10-character PAN (for example ABCDE1234F). Your advisor will review and verify these details.</p></div>
-        <div v-if="currentStep === 7" class="fc-empty-state"><strong>Upload supporting documents</strong><p>PDF, PNG, JPEG or WebP files · 5 MB total maximum</p><input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" multiple aria-label="Choose supporting documents" @change="addDocuments"><ul v-if="uploadedFiles.length"><li v-for="file in uploadedFiles" :key="file.name"><a :href="file.dataUrl" :download="file.name">{{ file.name }}</a> · {{ Math.ceil(file.size / 1024) }} KB</li></ul></div>
-      </div>
-      <div v-else class="fc-stack-m enquiry-step-content">
-        <div class="fc-card fc-card--soft fc-stack-s"><strong>{{ submitComplete ? 'Your enquiry has been submitted' : 'Your enquiry is ready to submit' }}</strong><p>{{ submitComplete ? 'Your application is now in your enquiries. Contact your advisor to change submitted details.' : 'Review your loan request and contact details before sending it to a lending partner.' }}</p><p><b>{{ form.product }}</b> · ₹{{ form.amount }} lakh · {{ form.tenure }} years</p></div>
+      <div v-if="loadingProfile" class="fc-card fc-row-wrap" role="status">
+        <LoaderCircle class="fc-spin" :size="18" aria-hidden="true" />
+        <span>Loading your profile…</span>
       </div>
 
-      <footer class="fc-form-foot enquiry-form-foot">
-        <button v-if="currentStep > 0 && currentStep < 10 && !submitComplete" type="button" class="fc-btn fc-btn--secondary" @click="previousStep">Back</button>
-        <span class="fc-note">Step {{ currentStep + 1 }} of {{ steps.length }}</span>
-        <button type="button" class="fc-btn" :disabled="saving" @click="currentStep === 10 ? saveAndExit() : nextStep()">{{ currentStep === 0 ? step0Action.buttonLabel : currentStep === 1 ? step1State.buttonLabel : currentStep === 9 ? 'Submit enquiry' : currentStep === 10 ? 'Back to my enquiries' : 'Continue' }}</button>
-      </footer>
+      <template v-else-if="submittedEnquiry">
+        <div class="fc-card fc-card--ok fc-stack-s" role="status">
+          <p class="fc-row-wrap fc-strong" style="margin: 0; color: var(--fc-green-ink)">
+            <CircleCheck :size="22" aria-hidden="true" />
+            Enquiry submitted
+          </p>
+          <h1 class="fc-h1">Reference {{ submittedEnquiry.reference || submittedEnquiry.id }}</h1>
+          <p class="fc-sub" style="margin-top: 0">
+            We received your {{ form.loan_type.toLowerCase() }} enquiry for {{ formatRupees(form.amount) }}.
+            Our team will review it and reach out if any details or documents are needed.
+          </p>
+          <div class="fc-list">
+            <div class="fc-row">
+              <span class="fc-row__label">Reference</span>
+              <span class="fc-row__value">{{ submittedEnquiry.reference || submittedEnquiry.id }}</span>
+            </div>
+            <div class="fc-row">
+              <span class="fc-row__label">Current stage</span>
+              <span class="fc-row__value">Enquiry received</span>
+            </div>
+            <div class="fc-row">
+              <span class="fc-row__label">Loan type</span>
+              <span class="fc-row__value">{{ form.loan_type }} · {{ form.loan_purpose }}</span>
+            </div>
+          </div>
+          <div class="fc-row-wrap">
+            <RouterLink to="/dashboard" class="fc-btn">My enquiries</RouterLink>
+            <button type="button" class="fc-btn fc-btn--secondary" @click="startAnotherEnquiry">
+              Start another enquiry
+            </button>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="fc-split">
+          <div>
+            <p class="fc-note">Step {{ step + 1 }} of {{ STEPS.length }}</p>
+            <h1 class="fc-h1">{{ STEPS[step].title }}</h1>
+          </div>
+        </div>
+
+        <div v-if="errorMessage" class="fc-alert fc-alert--error" role="alert">
+          <CircleAlert :size="18" aria-hidden="true" />
+          <p>{{ errorMessage }}</p>
+        </div>
+
+        <!-- Step 1: Loan requirements -->
+        <form v-if="step === 0" class="fc-form fc-pane" novalidate @submit.prevent="goNext">
+          <div class="fc-grid-2">
+            <div class="fc-field">
+              <label for="loan-type" class="fc-label">Loan type</label>
+              <select
+                id="loan-type"
+                v-model="form.loan_type"
+                class="fc-input"
+                name="loan_type"
+                :aria-invalid="fieldErrors.loan_type ? 'true' : 'false'"
+                :aria-describedby="fieldErrors.loan_type ? 'loan-type-error' : undefined"
+              >
+                <option v-for="typeName in LOAN_TYPES" :key="typeName" :value="typeName">
+                  {{ typeName }}
+                </option>
+              </select>
+              <p v-if="fieldErrors.loan_type" id="loan-type-error" class="fc-error">
+                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.loan_type }}
+              </p>
+            </div>
+
+            <div class="fc-field">
+              <label for="loan-purpose" class="fc-label">Loan purpose</label>
+              <select
+                id="loan-purpose"
+                v-model="form.loan_purpose"
+                class="fc-input"
+                name="loan_purpose"
+                :aria-invalid="fieldErrors.loan_purpose ? 'true' : 'false'"
+                :aria-describedby="fieldErrors.loan_purpose ? 'loan-purpose-error' : undefined"
+                @change="clearFieldError('loan_purpose')"
+              >
+                <option value="">Select loan purpose</option>
+                <option v-for="purpose in availablePurposes" :key="purpose" :value="purpose">
+                  {{ purpose }}
+                </option>
+              </select>
+              <p v-if="fieldErrors.loan_purpose" id="loan-purpose-error" class="fc-error">
+                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.loan_purpose }}
+              </p>
+            </div>
+          </div>
+
+          <div class="fc-grid-2">
+            <div class="fc-field">
+              <label for="loan-amount" class="fc-label">Loan amount (₹)</label>
+              <input
+                id="loan-amount"
+                v-model="form.amount"
+                class="fc-input"
+                type="number"
+                name="amount"
+                inputmode="numeric"
+                min="1"
+                step="1"
+                placeholder="e.g. 5000000"
+                :aria-invalid="fieldErrors.amount ? 'true' : 'false'"
+                :aria-describedby="fieldErrors.amount ? 'loan-amount-error' : 'loan-amount-hint'"
+                @input="clearFieldError('amount')"
+              />
+              <p id="loan-amount-hint" class="fc-hint">
+                <template v-if="Number(form.amount) > 0">{{ formatRupees(form.amount) }} in rupees</template>
+                <template v-else>Enter the required loan amount in rupees (₹).</template>
+              </p>
+              <p v-if="fieldErrors.amount" id="loan-amount-error" class="fc-error">
+                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.amount }}
+              </p>
+            </div>
+
+            <div class="fc-field">
+              <label for="loan-years" class="fc-label">Preferred tenure (years)</label>
+              <input
+                id="loan-years"
+                v-model="form.years"
+                class="fc-input"
+                type="number"
+                name="years"
+                inputmode="numeric"
+                min="1"
+                max="30"
+                step="1"
+                placeholder="e.g. 20"
+                :aria-invalid="fieldErrors.years ? 'true' : 'false'"
+                :aria-describedby="fieldErrors.years ? 'loan-years-error' : 'loan-years-hint'"
+                @input="clearFieldError('years')"
+              />
+              <p id="loan-years-hint" class="fc-hint">
+                <template v-if="tenureMonths">{{ tenureMonths }} months (1 to 30 years)</template>
+                <template v-else>1 to 30 years (converted to months on submission)</template>
+              </p>
+              <p v-if="fieldErrors.years" id="loan-years-error" class="fc-error">
+                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.years }}
+              </p>
+            </div>
+          </div>
+
+          <div class="fc-form-foot">
+            <RouterLink to="/dashboard" class="fc-btn fc-btn--secondary">Cancel</RouterLink>
+            <button type="submit" class="fc-btn">Continue</button>
+          </div>
+        </form>
+
+        <!-- Step 2: Profile & preferences -->
+        <form v-else-if="step === 1" class="fc-form fc-pane" novalidate @submit.prevent="goNext">
+          <div class="fc-card fc-stack-xs">
+            <span class="fc-label">Contact details from your account</span>
+            <div class="fc-list">
+              <div class="fc-row">
+                <span class="fc-row__label">Name</span>
+                <span class="fc-row__value">{{ fullName || 'Customer' }}</span>
+              </div>
+              <div class="fc-row">
+                <span class="fc-row__label">Email</span>
+                <span class="fc-row__value">{{ customer?.email || 'Not set' }}</span>
+              </div>
+              <div class="fc-row">
+                <span class="fc-row__label">Mobile</span>
+                <span class="fc-row__value">{{ customer?.mobile || 'Not set' }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="fc-grid-2">
+            <div class="fc-field">
+              <label for="city" class="fc-label">City</label>
+              <input
+                id="city"
+                v-model="form.city"
+                class="fc-input"
+                type="text"
+                name="city"
+                maxlength="100"
+                placeholder="e.g. Pune"
+                :aria-invalid="fieldErrors.city ? 'true' : 'false'"
+                :aria-describedby="fieldErrors.city ? 'city-error' : undefined"
+                @input="clearFieldError('city')"
+              />
+              <p v-if="fieldErrors.city" id="city-error" class="fc-error">
+                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.city }}
+              </p>
+            </div>
+
+            <div class="fc-field">
+              <label for="state" class="fc-label">State or union territory</label>
+              <select
+                id="state"
+                v-model="form.state"
+                class="fc-input"
+                name="state"
+                :aria-invalid="fieldErrors.state ? 'true' : 'false'"
+                :aria-describedby="fieldErrors.state ? 'state-error' : undefined"
+                @change="clearFieldError('state')"
+              >
+                <option value="">Select state or UT</option>
+                <option v-for="stateName in INDIAN_STATES" :key="stateName" :value="stateName">
+                  {{ stateName }}
+                </option>
+              </select>
+              <p v-if="fieldErrors.state" id="state-error" class="fc-error">
+                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.state }}
+              </p>
+            </div>
+          </div>
+
+          <div class="fc-grid-2">
+            <div class="fc-field">
+              <label for="income-profile" class="fc-label">Income profile</label>
+              <select
+                id="income-profile"
+                v-model="form.income_profile"
+                class="fc-input"
+                name="income_profile"
+                :aria-invalid="fieldErrors.income_profile ? 'true' : 'false'"
+                :aria-describedby="fieldErrors.income_profile ? 'income-profile-error' : undefined"
+                @change="clearFieldError('income_profile')"
+              >
+                <option value="">Select income profile</option>
+                <option v-for="profile in INCOME_PROFILES" :key="profile" :value="profile">
+                  {{ profile }}
+                </option>
+              </select>
+              <p v-if="fieldErrors.income_profile" id="income-profile-error" class="fc-error">
+                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.income_profile }}
+              </p>
+            </div>
+
+            <div class="fc-field">
+              <label for="referral-code" class="fc-label">Referral code <span class="fc-note">(optional)</span></label>
+              <input
+                id="referral-code"
+                v-model="form.referral_code"
+                class="fc-input"
+                type="text"
+                name="referral_code"
+                maxlength="40"
+                autocapitalize="characters"
+                spellcheck="false"
+                placeholder="e.g. AGT-0042"
+              />
+            </div>
+          </div>
+
+          <div class="fc-grid-2">
+            <div class="fc-field">
+              <label for="contact-method" class="fc-label">Preferred contact method <span class="fc-note">(optional)</span></label>
+              <select
+                id="contact-method"
+                v-model="form.preferred_contact_method"
+                class="fc-input"
+                name="preferred_contact_method"
+                @change="clearFieldError('preferred_contact_method')"
+              >
+                <option value="">No preference</option>
+                <option v-for="method in CONTACT_METHODS" :key="method" :value="method">
+                  {{ method }}
+                </option>
+              </select>
+              <p v-if="fieldErrors.preferred_contact_method" class="fc-error">
+                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.preferred_contact_method }}
+              </p>
+            </div>
+
+            <div class="fc-field">
+              <label for="contact-time" class="fc-label">Preferred contact time <span class="fc-note">(optional)</span></label>
+              <select
+                id="contact-time"
+                v-model="form.preferred_contact_time"
+                class="fc-input"
+                name="preferred_contact_time"
+                @change="clearFieldError('preferred_contact_time')"
+              >
+                <option value="">No preference</option>
+                <option v-for="slot in CONTACT_TIMES" :key="slot" :value="slot">
+                  {{ slot }}
+                </option>
+              </select>
+              <p v-if="fieldErrors.preferred_contact_time" class="fc-error">
+                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.preferred_contact_time }}
+              </p>
+            </div>
+          </div>
+
+          <div class="fc-form-foot">
+            <button type="button" class="fc-btn fc-btn--secondary" @click="goBack">Back</button>
+            <button type="submit" class="fc-btn">Continue</button>
+          </div>
+        </form>
+
+        <!-- Step 3: Review & submit -->
+        <form v-else class="fc-form fc-pane" novalidate :aria-busy="submitting" @submit.prevent="handleSubmit">
+          <div class="fc-stack-s">
+            <div class="fc-card fc-stack-xs">
+              <div class="fc-split">
+                <h2 class="fc-h2">Loan requirement</h2>
+                <button type="button" class="fc-link" @click="jumpToStep(0)">Edit</button>
+              </div>
+              <div class="fc-list">
+                <div class="fc-row">
+                  <span class="fc-row__label">Loan type</span>
+                  <span class="fc-row__value">{{ form.loan_type }}</span>
+                </div>
+                <div class="fc-row">
+                  <span class="fc-row__label">Loan purpose</span>
+                  <span class="fc-row__value">{{ form.loan_purpose }}</span>
+                </div>
+                <div class="fc-row">
+                  <span class="fc-row__label">Amount</span>
+                  <span class="fc-row__value">{{ formatRupees(form.amount) }}</span>
+                </div>
+                <div class="fc-row">
+                  <span class="fc-row__label">Tenure</span>
+                  <span class="fc-row__value">{{ form.years }} {{ Number(form.years) === 1 ? 'year' : 'years' }} ({{ tenureMonths }} months)</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="fc-card fc-stack-xs">
+              <div class="fc-split">
+                <h2 class="fc-h2">Your profile & preferences</h2>
+                <button type="button" class="fc-link" @click="jumpToStep(1)">Edit</button>
+              </div>
+              <div class="fc-list">
+                <div class="fc-row">
+                  <span class="fc-row__label">Applicant</span>
+                  <span class="fc-row__value">{{ fullName }} ({{ customer?.mobile }})</span>
+                </div>
+                <div class="fc-row">
+                  <span class="fc-row__label">Location</span>
+                  <span class="fc-row__value">{{ form.city }}, {{ form.state }}</span>
+                </div>
+                <div class="fc-row">
+                  <span class="fc-row__label">Income profile</span>
+                  <span class="fc-row__value">{{ form.income_profile }}</span>
+                </div>
+                <div v-if="form.preferred_contact_method || form.preferred_contact_time" class="fc-row">
+                  <span class="fc-row__label">Contact preference</span>
+                  <span class="fc-row__value">
+                    {{ [form.preferred_contact_method, form.preferred_contact_time].filter(Boolean).join(' · ') }}
+                  </span>
+                </div>
+                <div v-if="form.referral_code.trim()" class="fc-row">
+                  <span class="fc-row__label">Referral code</span>
+                  <span class="fc-row__value">{{ form.referral_code.trim() }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="fc-field">
+            <label class="fc-check">
+              <input
+                id="enquiry-consent"
+                v-model="form.consentAccepted"
+                type="checkbox"
+                name="consentAccepted"
+                :aria-invalid="fieldErrors.consentAccepted ? 'true' : 'false'"
+                @change="clearFieldError('consentAccepted')"
+              />
+              <span>{{ PORTAL_CONSENT.enquiryText }}</span>
+            </label>
+            <p v-if="fieldErrors.consentAccepted" class="fc-error">
+              <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.consentAccepted }}
+            </p>
+          </div>
+
+          <div class="fc-form-foot">
+            <button type="button" class="fc-btn fc-btn--secondary" :disabled="submitting" @click="goBack">
+              Back
+            </button>
+            <button type="submit" class="fc-btn" :disabled="submitting">
+              <LoaderCircle v-if="submitting" class="fc-spin" :size="18" aria-hidden="true" />
+              {{ submitting ? 'Submitting…' : 'Submit enquiry' }}
+            </button>
+          </div>
+        </form>
+      </template>
     </div>
   </PortalLayout>
 </template>
-
-<style scoped>
-.enquiry-steps { margin-top: 18px; }
-.enquiry-steps .fc-pstep {
-  color: var(--fc-ink-2);
-}
-.enquiry-steps .fc-pstep:disabled {
-  opacity: 1;
-}
-.enquiry-steps .fc-pstep__dot {
-  border-color: var(--fc-field-line);
-  color: var(--fc-ink-2);
-  background: #fff;
-}
-.enquiry-steps .fc-pstep.is-current {
-  color: var(--fc-blue-deep);
-  background: var(--fc-blue-soft);
-}
-.enquiry-steps .fc-pstep.is-current .fc-pstep__dot {
-  border-color: var(--fc-blue);
-  color: #fff;
-  background: var(--fc-blue);
-}
-.enquiry-steps .fc-pstep.is-done {
-  color: var(--fc-green-ink);
-}
-.enquiry-steps .fc-pstep.is-done .fc-pstep__dot {
-  border-color: var(--fc-green);
-  color: #fff;
-  background: var(--fc-green);
-}
-.enquiry-save-note { margin: auto 10px 0; line-height: 1.5; }
-.enquiry-form { display: flex; flex-direction: column; gap: 12px; }
-.enquiry-progress-status { display: grid; gap: 7px; margin-bottom: 6px; }
-.enquiry-progress-status__labels { display: flex; justify-content: space-between; gap: 12px; color: var(--fc-muted); font-size: 12px; }
-.enquiry-form .fc-lead { margin: -6px 0 14px; }
-.enquiry-products { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.enquiry-product { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-height: 86px; text-align: left; }
-.enquiry-product strong { color: var(--fc-ink); font-size: 14px; }
-.enquiry-product span { color: var(--fc-muted); font-size: 13px; line-height: 1.35; }
-.enquiry-form .fc-grid-3 { margin-top: 4px; }
-.enquiry-emi { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 16px; border-radius: 10px; color: var(--fc-blue-deep); background: var(--fc-blue-soft); }
-.enquiry-emi strong { font-family: var(--fc-display); font-size: 20px; }
-.enquiry-step-content { max-width: 620px; min-height: 220px; }
-.enquiry-form-foot { margin-top: 18px; }
-.enquiry-resend { align-self: flex-start; padding: 0; border: 0; background: transparent; font-size: 14px; }
-.fc-check { display: flex; align-items: flex-start; gap: 10px; color: var(--fc-ink-2); font-size: 14px; line-height: 1.5; }
-.fc-check input { margin-top: 3px; accent-color: var(--fc-blue); }
-.fc-empty-state { display: grid; gap: 8px; padding: 18px; border: 1px dashed var(--fc-field-line); border-radius: 12px; }
-.fc-empty-state p { margin: 0; color: var(--fc-muted); }
-@media (max-width: 700px) { .enquiry-products { grid-template-columns: repeat(2, minmax(0, 1fr)); } .enquiry-emi { align-items: flex-start; flex-direction: column; } }
-</style>
