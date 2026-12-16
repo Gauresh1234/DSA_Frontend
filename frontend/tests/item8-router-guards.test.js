@@ -194,6 +194,7 @@ test('router/index.js configures customer auth guards on customer routes only an
   assert.match(routerSource, /path:\s*'\/enquiries\/new'[\s\S]*?meta:\s*\{\s*requiresCustomerAuth:\s*true\s*\}/)
   assert.match(routerSource, /path:\s*'\/enquiries\/:id'[\s\S]*?meta:\s*\{\s*requiresCustomerAuth:\s*true\s*\}/)
   assert.match(routerSource, /path:\s*'\/dashboards',\s*name:\s*'DSADashboards',\s*component:/)
+  assert.match(routerSource, /createWebHistory\(import\.meta\.env\.BASE_URL\)/)
   assert.match(routerSource, /router\.beforeEach\(createCustomerAuthGuard\(\)\)/)
 
   assert.match(loginSource, /sanitizeRedirectPath\(route\.query\.redirect\)/)
