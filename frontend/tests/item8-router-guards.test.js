@@ -1,18 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
-import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { createCustomerAuthGuard, sanitizeRedirectPath } from '../src/router/guards.js'
-import api, {
-  clearCustomerSessionCache,
-  getCurrentCustomer,
-  getEnquiries,
-  loginCustomer,
-  logoutCustomer,
-} from '../src/services/api.js'
+import { createFrappeAdapter } from '../src/services/adapters/frappeAdapter.js'
 import { logoutCustomerSession } from '../src/services/session.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -118,87 +111,78 @@ test('createCustomerAuthGuard protects customer routes, avoids duplicate checks,
   assert.equal(clearedCount, 1)
 })
 
-test('getCurrentCustomer caches customer in memory and clears on logout or any 401', async (t) => {
+test('getCurrentCustomer caches customer in memory and clears on logout or any 401', async () => {
   let meRequests = 0
-  let force401Enquiries = false
+  let force401 = false
+  let signedIn = true
 
-  const server = http.createServer((req, res) => {
-    const chunks = []
-    req.on('data', chunk => chunks.push(chunk))
-    req.on('end', () => {
-      if (req.url === '/api/csrf-token') {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ success: true, csrfToken: 'csrf-1' }))
-        return
-      }
-      if (req.url === '/api/auth/me') {
+  const adapter = createFrappeAdapter({
+    siteUrl: 'https://dsaloan.local',
+    fetchImpl: async (url) => {
+      const pathname = new URL(url).pathname
+      if (pathname.endsWith('customer_portal.me')) {
         meRequests += 1
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ success: true, customer: { id: 7, firstName: 'Rohan' } }))
-        return
-      }
-      if (req.url === '/api/auth/login') {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ success: true, customer: { id: 7, firstName: 'Rohan' } }))
-        return
-      }
-      if (req.url === '/api/auth/logout') {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ success: true, message: 'Logged out' }))
-        return
-      }
-      if (req.url === '/api/enquiries') {
-        if (force401Enquiries) {
-          res.writeHead(401, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ success: false, message: 'Expired session' }))
-          return
+        if (force401 || !signedIn) {
+          return new Response(JSON.stringify({ message: 'Not logged in' }), { status: 401 })
         }
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ success: true, enquiries: [] }))
-        return
+        return new Response(
+          JSON.stringify({
+            message: {
+              email: 'rohan@example.com',
+              first_name: 'Rohan',
+              last_name: 'Patel',
+              mobile: '9876543210',
+              csrf_token: 'tok-1',
+            },
+          }),
+          { status: 200 }
+        )
       }
-      res.writeHead(404, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ success: false }))
-    })
+      if (pathname === '/api/method/login') {
+        signedIn = true
+        return new Response(JSON.stringify({ message: 'Logged In' }), { status: 200 })
+      }
+      if (pathname === '/api/method/logout') {
+        signedIn = false
+        return new Response(JSON.stringify({}), { status: 200 })
+      }
+      if (pathname.endsWith('customer_portal.my_enquiries')) {
+        if (force401) {
+          return new Response(JSON.stringify({ message: 'Expired session' }), { status: 401 })
+        }
+        return new Response(JSON.stringify({ message: { items: [] } }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    },
   })
 
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  const prevBaseUrl = api.defaults.baseURL
-  clearCustomerSessionCache()
-  api.defaults.baseURL = `http://127.0.0.1:${address.port}/api`
-
-  t.after(async () => {
-    clearCustomerSessionCache()
-    api.defaults.baseURL = prevBaseUrl
-    await new Promise(resolve => server.close(resolve))
-  })
-
-  // First call hits /auth/me; second reuses cache
-  const first = await getCurrentCustomer()
-  const second = await getCurrentCustomer()
+  // First call hits me; second reuses cache
+  const first = await adapter.getCurrentCustomer()
+  const second = await adapter.getCurrentCustomer()
   assert.equal(first.customer.firstName, 'Rohan')
   assert.equal(second.customer.firstName, 'Rohan')
   assert.equal(meRequests, 1)
 
-  // Shared logout clears the in-memory session cache
-  const loggedOut = await logoutCustomerSession({ router: { replace: async () => {} } })
+  // Shared logout clears session state and triggers fresh me check
+  const loggedOut = await logoutCustomerSession({
+    router: { replace: async () => {} },
+    logoutFn: () => adapter.logoutCustomer(),
+  })
   assert.equal(loggedOut.ok, true)
-  await getCurrentCustomer()
+  const afterLogout = await adapter.getCurrentCustomer()
+  assert.equal(afterLogout.success, false)
   assert.equal(meRequests, 2)
 
-  // Any 401 response clears cached session so next guard check hits /auth/me
-  force401Enquiries = true
-  await assert.rejects(() => getEnquiries(), err => err.response?.status === 401)
-  force401Enquiries = false
-  await getCurrentCustomer()
+  // Log back in (loginCustomer warms me cache)
+  await adapter.loginCustomer({ identifier: 'rohan@example.com', password: 'secret' })
   assert.equal(meRequests, 3)
 
-  // Direct logoutCustomer clears cache and loginCustomer warms cache
-  await logoutCustomer()
-  await loginCustomer({ identifier: 'rohan@example.com', password: 'secret' })
-  await getCurrentCustomer()
-  assert.equal(meRequests, 3)
+  // Any 401 response clears cached session so next check hits me
+  force401 = true
+  await assert.rejects(() => adapter.getEnquiries(), err => err.response?.status === 401)
+  force401 = false
+  await adapter.getCurrentCustomer()
+  assert.equal(meRequests, 4)
 })
 
 test('router/index.js configures customer auth guards on customer routes only and LoginView honors safe redirect query', async () => {

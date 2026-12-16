@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { BackendNotAvailableError } from '../src/services/adapters/errors.js'
+import { getApiAdapter, resolveApiAdapterName } from '../src/services/api.js'
 import frappeAdapter, {
   PORTAL_METHOD_PREFIX,
   createFrappeAdapter,
@@ -39,6 +40,15 @@ test('frontend/src never uses optional chaining directly on import.meta?.env (br
       `${path.relative(srcDir, filePath)} must use import.meta.env instead of import.meta?.env`
     )
   }
+})
+
+test('resolveApiAdapterName defaults to frappe, supports mock, and rejects retired express option', () => {
+  assert.equal(resolveApiAdapterName({}), 'frappe')
+  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: '' }), 'frappe')
+  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: ' frappe ' }), 'frappe')
+  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: 'Mock' }), 'mock')
+  assert.throws(() => resolveApiAdapterName({ VITE_API_ADAPTER: 'express' }), /VITE_API_ADAPTER/)
+  assert.equal(getApiAdapter('frappe'), frappeAdapter)
 })
 
 test('frappeAdapter implements only version 1 contract methods and strips legacy Express/OTP functions', () => {

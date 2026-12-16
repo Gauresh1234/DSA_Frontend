@@ -1,44 +1,34 @@
 import { BackendNotAvailableError } from './adapters/errors.js'
-import expressAdapter, {
-  TOO_MANY_REQUESTS_MESSAGE,
-  api as expressAxiosInstance,
-  clearCsrfToken as clearExpressCsrfToken,
-  clearCustomerSessionCache as clearExpressSessionCache,
-  getCsrfToken as getExpressCsrfToken,
-  resolveApiBaseUrl,
-  setCachedCustomerSession as setExpressCustomerSession,
-} from './adapters/expressAdapter.js'
 import { createFrappeAdapter, frappeAdapter } from './adapters/frappeAdapter.js'
 
-export {
-  BackendNotAvailableError,
-  TOO_MANY_REQUESTS_MESSAGE,
-  resolveApiBaseUrl,
-}
+export { BackendNotAvailableError }
+
+export const TOO_MANY_REQUESTS_MESSAGE = 'Too many requests, please wait a few minutes.'
 
 export function resolveApiAdapterName(env = import.meta.env) {
   const raw = typeof env?.VITE_API_ADAPTER === 'string'
     ? env.VITE_API_ADAPTER.trim().toLowerCase()
     : ''
-  if (!raw || raw === 'express') return 'express'
-  if (raw === 'frappe') return 'frappe'
-  throw new Error(`Unsupported VITE_API_ADAPTER "${raw}". Expected "express" or "frappe".`)
+  if (!raw || raw === 'frappe') return 'frappe'
+  if (raw === 'mock') return 'mock'
+  throw new Error(`Unsupported VITE_API_ADAPTER "${raw}". Expected "frappe" or "mock".`)
 }
 
 export function getApiAdapter(name = resolveApiAdapterName(), options) {
   if (name === 'frappe') {
     return options ? createFrappeAdapter(options) : frappeAdapter
   }
-  return expressAdapter
+  if (name === 'mock') {
+    throw new Error('Mock adapter has not been initialized yet.')
+  }
+  throw new Error(`Unsupported adapter "${name}". Expected "frappe" or "mock".`)
 }
 
 const activeAdapter = getApiAdapter()
 
 export function clearCsrfToken() {
-  clearExpressCsrfToken()
-  if (activeAdapter !== expressAdapter) {
-    activeAdapter.clearCsrfToken?.()
-  }
+  frappeAdapter.clearCsrfToken?.()
+  activeAdapter.clearCsrfToken?.()
 }
 
 export function setCachedCustomerSession(customer) {
@@ -46,21 +36,11 @@ export function setCachedCustomerSession(customer) {
 }
 
 export function clearCustomerSessionCache() {
-  clearExpressSessionCache()
   frappeAdapter.clearCustomerSessionCache?.()
-  if (activeAdapter !== expressAdapter && activeAdapter !== frappeAdapter) {
-    activeAdapter.clearCustomerSessionCache?.()
-  }
-}
-
-export async function getCsrfToken(options) {
-  return activeAdapter === expressAdapter
-    ? getExpressCsrfToken(options)
-    : activeAdapter.getCsrfToken(options)
+  activeAdapter.clearCustomerSessionCache?.()
 }
 
 export function getApiErrorMessage(error, fallback) {
-  if (error?.code === 'MISSING_API_BASE_URL') return error.message
   if (error?.code === 'BACKEND_NOT_AVAILABLE' || error instanceof BackendNotAvailableError) {
     return error.message
   }
@@ -71,26 +51,34 @@ export function getApiErrorMessage(error, fallback) {
   return error.response.data?.message || fallback
 }
 
-export const getSecurityQuestions = (...args) => activeAdapter.getSecurityQuestions(...args)
-export const verifyRegistrationOtp = (...args) => activeAdapter.verifyRegistrationOtp(...args)
-export const resendRegistrationOtp = (...args) => activeAdapter.resendRegistrationOtp(...args)
-export const loginCustomer = (...args) => activeAdapter.loginCustomer(...args)
-export const requestPasswordReset = (...args) => activeAdapter.requestPasswordReset(...args)
-export const verifyPasswordResetOtp = (...args) => activeAdapter.verifyPasswordResetOtp(...args)
-export const resetPassword = (...args) => activeAdapter.resetPassword(...args)
+// Customer portal v1 API methods
+export const signUp = (...args) => activeAdapter.signUp(...args)
 export const getCurrentCustomer = (...args) => activeAdapter.getCurrentCustomer(...args)
+export const loginCustomer = (...args) => activeAdapter.loginCustomer(...args)
 export const logoutCustomer = (...args) => activeAdapter.logoutCustomer(...args)
+export const requestPasswordReset = (...args) => activeAdapter.requestPasswordReset(...args)
+export const createEnquiry = (...args) => activeAdapter.createEnquiry(...args)
 export const getEnquiries = (...args) => activeAdapter.getEnquiries(...args)
 export const getEnquiry = (...args) => activeAdapter.getEnquiry(...args)
-export const createEnquiry = (...args) => activeAdapter.createEnquiry(...args)
-export const saveEnquiry = (...args) => activeAdapter.saveEnquiry(...args)
-export const submitEnquiry = (...args) => activeAdapter.submitEnquiry(...args)
-export const sendEnquiryMobileOtp = (...args) => activeAdapter.sendEnquiryMobileOtp(...args)
-export const verifyEnquiryMobileOtp = (...args) => activeAdapter.verifyEnquiryMobileOtp(...args)
-export const resendEnquiryMobileOtp = (...args) => activeAdapter.resendEnquiryMobileOtp(...args)
-export const addEnquiryDocuments = (...args) => activeAdapter.addEnquiryDocuments(...args)
-export const addEnquiryReply = (...args) => activeAdapter.addEnquiryReply(...args)
-export const getCaptcha = (...args) => activeAdapter.getCaptcha(...args)
-export const registerCustomer = (...args) => activeAdapter.registerCustomer(...args)
 
-export default expressAxiosInstance
+// Temporary Part 1 build-bridge stubs for unrefactored legacy views (removed in Part 2).
+function removedInVersion1(feature) {
+  return async () => {
+    throw new BackendNotAvailableError(feature, 'Removed in customer portal version 1')
+  }
+}
+
+export const getSecurityQuestions = removedInVersion1('Security questions')
+export const getCaptcha = removedInVersion1('Registration CAPTCHA')
+export const registerCustomer = removedInVersion1('Legacy registration')
+export const verifyRegistrationOtp = removedInVersion1('Registration email OTP')
+export const resendRegistrationOtp = removedInVersion1('Registration OTP resend')
+export const verifyPasswordResetOtp = removedInVersion1('Password reset OTP')
+export const resetPassword = removedInVersion1('OTP password reset')
+export const saveEnquiry = removedInVersion1('Draft enquiry save')
+export const submitEnquiry = removedInVersion1('Draft enquiry submit')
+export const sendEnquiryMobileOtp = removedInVersion1('Mobile OTP')
+export const verifyEnquiryMobileOtp = removedInVersion1('Mobile OTP verification')
+export const resendEnquiryMobileOtp = removedInVersion1('Mobile OTP resend')
+export const addEnquiryDocuments = removedInVersion1('Enquiry document upload')
+export const addEnquiryReply = removedInVersion1('Enquiry reply')
