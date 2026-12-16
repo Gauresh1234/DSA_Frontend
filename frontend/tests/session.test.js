@@ -27,39 +27,21 @@ const {
   REGISTRATION_EMAIL_STORAGE_KEY,
   clearCustomerStorage,
   logoutCustomerSession,
-  readMinimalEnquiryDraft,
-  saveMinimalEnquiryDraft,
 } = await import('../src/services/session.js')
 
-test('readMinimalEnquiryDraft deletes old drafts containing personal data', () => {
+test('clearCustomerStorage removes any legacy draft or registration storage keys', () => {
   localStorage.clear()
-  localStorage.setItem(ENQUIRY_DRAFT_STORAGE_KEY, JSON.stringify({
-    id: '42',
-    currentStep: 4,
-    form: {
-      firstName: 'Asha',
-      mobile: '9876543210',
-      email: 'asha@example.com',
-      documents: 'ABCDE1234F',
-      income: '120000',
-    },
-  }))
+  sessionStorage.clear()
+  localStorage.setItem(ENQUIRY_DRAFT_STORAGE_KEY, JSON.stringify({ id: '42', currentStep: 4 }))
+  sessionStorage.setItem(REGISTRATION_EMAIL_STORAGE_KEY, 'asha@example.com')
 
-  const draft = readMinimalEnquiryDraft()
-  assert.equal(draft, null)
+  clearCustomerStorage()
+
   assert.equal(localStorage.getItem(ENQUIRY_DRAFT_STORAGE_KEY), null)
+  assert.equal(sessionStorage.getItem(REGISTRATION_EMAIL_STORAGE_KEY), null)
 })
 
-test('saveMinimalEnquiryDraft stores only enquiry id and currentStep', () => {
-  localStorage.clear()
-  saveMinimalEnquiryDraft({ id: 99, currentStep: 3, mobile: '9999999999', pan: 'ABCDE1234F' })
-
-  const stored = JSON.parse(localStorage.getItem(ENQUIRY_DRAFT_STORAGE_KEY))
-  assert.deepEqual(stored, { id: '99', currentStep: 3 })
-  assert.deepEqual(readMinimalEnquiryDraft(), { id: '99', currentStep: 3 })
-})
-
-test('logoutCustomerSession cancels autosave, logs out, clears storage, and redirects', async () => {
+test('logoutCustomerSession clears storage and redirects on success', async () => {
   localStorage.clear()
   sessionStorage.clear()
   localStorage.setItem(ENQUIRY_DRAFT_STORAGE_KEY, JSON.stringify({ id: '12', currentStep: 2 }))
@@ -126,15 +108,13 @@ test('logoutCustomerSession returns error and keeps page when logout fails with 
   const result = await logoutCustomerSession({
     router,
     logoutFn: async () => {
-      const err = new Error('Server Error')
-      err.response = { status: 500, data: { message: 'Unable to log out right now.' } }
+      const err = new Error('Server error')
+      err.response = { status: 500, data: { message: 'Could not log out right now.' } }
       throw err
     },
   })
 
-  assert.equal(result.ok, false)
-  assert.equal(result.message, 'Unable to log out right now.')
+  assert.deepEqual(result, { ok: false, message: 'Could not log out right now.' })
   assert.equal(redirected, false)
-  assert.notEqual(localStorage.getItem(ENQUIRY_DRAFT_STORAGE_KEY), null)
-  clearCustomerStorage()
+  assert.ok(localStorage.getItem(ENQUIRY_DRAFT_STORAGE_KEY))
 })

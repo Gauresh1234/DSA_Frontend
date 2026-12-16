@@ -63,25 +63,3 @@ export const requestPasswordReset = (...args) => activeAdapter.requestPasswordRe
 export const createEnquiry = (...args) => activeAdapter.createEnquiry(...args)
 export const getEnquiries = (...args) => activeAdapter.getEnquiries(...args)
 export const getEnquiry = (...args) => activeAdapter.getEnquiry(...args)
-
-// Temporary Part 1 build-bridge stubs for unrefactored legacy views (removed in Part 2).
-function removedInVersion1(feature) {
-  return async () => {
-    throw new BackendNotAvailableError(feature, 'Removed in customer portal version 1')
-  }
-}
-
-export const getSecurityQuestions = removedInVersion1('Security questions')
-export const getCaptcha = removedInVersion1('Registration CAPTCHA')
-export const registerCustomer = removedInVersion1('Legacy registration')
-export const verifyRegistrationOtp = removedInVersion1('Registration email OTP')
-export const resendRegistrationOtp = removedInVersion1('Registration OTP resend')
-export const verifyPasswordResetOtp = removedInVersion1('Password reset OTP')
-export const resetPassword = removedInVersion1('OTP password reset')
-export const saveEnquiry = removedInVersion1('Draft enquiry save')
-export const submitEnquiry = removedInVersion1('Draft enquiry submit')
-export const sendEnquiryMobileOtp = removedInVersion1('Mobile OTP')
-export const verifyEnquiryMobileOtp = removedInVersion1('Mobile OTP verification')
-export const resendEnquiryMobileOtp = removedInVersion1('Mobile OTP resend')
-export const addEnquiryDocuments = removedInVersion1('Enquiry document upload')
-export const addEnquiryReply = removedInVersion1('Enquiry reply')

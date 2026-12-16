@@ -69,12 +69,12 @@ const PAGES = {
     intro: 'Quick answers and shortcuts for common account tasks.',
     sections: [
       {
-        heading: 'I did not receive my verification code',
-        body: 'Check your spam folder. Codes expire after 5 minutes; on the password reset page you can request a new one after 60 seconds.',
+        heading: 'I did not receive my account or reset email',
+        body: 'Check your spam or promotions folder for the verification or password-reset link. If it has not arrived, request a new reset email or contact FinConnect support.',
       },
       {
         heading: 'I forgot my password',
-        body: 'Use “Forgot password” on the sign-in page. We will email a one-time code so you can set a new password.',
+        body: 'Use “Forgot password” on the sign-in page and enter your email address. We will email a reset link so you can set a new password.',
       },
       {
         heading: 'My account is locked after too many attempts',
