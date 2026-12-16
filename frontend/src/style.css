@@ -487,6 +487,13 @@
     padding-right: 48px;
   }
 
+  /* Microsoft Edge adds its own reveal/clear icon to password inputs. Hide it
+     so only our show/hide button is visible. */
+  .fc-input-wrap .fc-input::-ms-reveal,
+  .fc-input-wrap .fc-input::-ms-clear {
+    display: none;
+  }
+
   .fc-input-action {
     position: absolute;
     top: 50%;
