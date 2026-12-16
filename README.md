@@ -1,8 +1,8 @@
 # FinConnect
 
 Frontend web application for FinConnect built with Vue 3, Vite, and Tailwind CSS 4:
-- **Customer portal** (`/login`, `/register`, `/forgot-password`, `/verify-registration-otp`, `/dashboard`, `/enquiries/new`, `/enquiries/:id`)
-- **DSA analytics dashboard** (`/dashboards`, connecting to a Frappe / ERPNext site or running in sample mode; see [frontend/README.md](frontend/README.md) for Frappe deployment details)
+- **Customer portal v1** (`/register`, `/check-email`, `/login`, `/forgot-password`, `/dashboard`, `/enquiries/new`, `/enquiries/:id`, `/terms`, `/privacy`, `/help`)
+- **DSA analytics dashboard** (`/dashboards`, connecting to Frappe / ERPNext or running in sample mode; see [frontend/README.md](frontend/README.md))
 
 ## Prerequisites
 
@@ -18,49 +18,78 @@ Frontend web application for FinConnect built with Vue 3, Vite, and Tailwind CSS
    npm ci
    ```
 
-2. Configure environment variables by copying `frontend/.env.example` to `frontend/.env.local`:
+2. Configure environment variables (`frontend/.env.example` -> `frontend/.env.local`):
 
-   - `VITE_API_ADAPTER` — Customer portal backend adapter: `frappe` (default) or `mock` (in-memory seeded demo data).
-   - `VITE_FRAPPE_SITE_URL` — Optional Frappe site origin (leave blank when using the Vite dev proxy or serving from Frappe).
-   - `VITE_DEV_FRAPPE_URL` — Upstream Frappe dev server URL proxied for `/api` in `npm run dev` (defaults to `http://127.0.0.1:8001`).
-   - `VITE_DEV_FRAPPE_SITE` — `Host` header forwarded by the `/api` dev proxy (defaults to `dsaloan.local`).
-   - `VITE_FRAPPE_DEMO_MODE` — Set to `true` for sample mode on `/dashboards` or `false` to connect to Frappe.
-   - `VITE_BASE_PATH` — Base public path (defaults to `/`; `npm run build:portal` sets `/portal/`, `npm run build:frappe` sets `/dashboards/`).
+   - `VITE_API_ADAPTER` — Customer portal API adapter: `frappe` (default) or `mock` (in-memory seeded demo data with `demo@example.com` / `Demo-Pass-2026`).
+   - `VITE_FRAPPE_SITE_URL` — Optional Frappe site origin. Leave empty in local development so browser requests use `http://localhost:5173/api/...` via the Vite proxy, or when bundled into Frappe under `/portal/`.
+   - `VITE_DEV_FRAPPE_URL` — Upstream Frappe server proxied by Vite for `/api` in `npm run dev` (default `http://127.0.0.1:8001`).
+   - `VITE_DEV_FRAPPE_SITE` — `Host` header injected on `/api` proxy requests (default `dsaloan.local`).
+   - `VITE_FRAPPE_DEMO_MODE` — Controls initial sample mode on `/dashboards` (`false` connects to live Frappe, `true` shows sample data).
+   - `VITE_BASE_PATH` — App base path (`/` in dev; `build:portal` overrides to `/portal/`).
 
-3. Start the development server:
+## Running Modes
+
+### 1. Mock mode (standalone frontend demo / QA without Frappe)
+
+In `frontend`:
+
+```bash
+# PowerShell
+$env:VITE_API_ADAPTER='mock'; npm run dev
+
+# bash
+VITE_API_ADAPTER=mock npm run dev
+```
+
+Open `http://localhost:5173`. Demo credentials: `demo@example.com` / `Demo-Pass-2026`. Valid mock referral code in the enquiry wizard: `AGT-0042` (seeded with 8 enquiries covering every stage).
+
+### 2. Local Frappe mode against `dsaloan.local` (via Vite dev proxy)
+
+Vite proxies `/api/*` to `VITE_DEV_FRAPPE_URL` (`http://127.0.0.1:8001`) while setting `Host: dsaloan.local`. This keeps browser requests same-origin on `http://localhost:5173` so Frappe session cookies (`sid`) are retained without cross-origin configuration.
+
+1. Start your Frappe bench/site listening on `http://127.0.0.1:8001` for `dsaloan.local`.
+2. Start the Vite dev server (defaults to `VITE_API_ADAPTER=frappe`):
 
    ```bash
+   cd frontend
    npm run dev
    ```
 
-   Open `http://localhost:5173`.
+3. Verify the proxy reaches Frappe:
 
-## Production Build
+   ```bash
+   curl http://localhost:5173/api/method/ping
+   # -> {"message":"pong"}
+   ```
 
-Build the frontend bundle for Frappe portal hosting under `/portal/`:
+See [`docs/backend-contract.md`](./docs/backend-contract.md) for the v1 Frappe endpoint contract (`dsa_loan.dsa_loan_portal.customer_portal.*`).
 
-```bash
-cd frontend
-npm run build:portal
-```
+## Production Builds
 
-Or build with default `/` base path (or `VITE_API_ADAPTER=mock` for a static in-memory demo):
+- **Portal build served from Frappe under `/portal/`**:
 
-```bash
-cd frontend
-npm run build
-```
+  ```bash
+  cd frontend
+  npm run build:portal
+  ```
 
-For building the `/dashboards/` analytics bundle:
+- **Default root build (`/`)**:
 
-```bash
-cd frontend
-npm run build:frappe
-```
+  ```bash
+  cd frontend
+  npm run build
+  ```
+
+- **DSA analytics dashboard build (`/dashboards/`)**:
+
+  ```bash
+  cd frontend
+  npm run build:frappe
+  ```
 
 ## Running Frontend Tests
 
-Frontend tests mock the API and browser storage and do not require a running backend or database:
+Frontend tests mock `fetch` / browser storage and do not require a database or Frappe server:
 
 ```bash
 cd frontend
