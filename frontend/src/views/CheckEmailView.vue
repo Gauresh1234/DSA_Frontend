@@ -43,7 +43,7 @@ const registeredEmail = computed(() => {
           Open the link in your inbox (or spam folder) and choose a password. Once your password is set, return to FinConnect and log in.
         </p>
         <p class="fc-note" style="margin: 0">
-          If the link expires, sign up again with your details to receive a fresh verification email.
+          The link expires after 20 minutes. If it has expired, sign up again with your details to receive a new verification email.
         </p>
       </div>
 

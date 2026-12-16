@@ -88,4 +88,9 @@ test('CheckEmailView shows verification-link guidance without resend button and 
   assert.doesNotMatch(shellSource, /verify-registration-otp/)
   assert.match(routerSource, /path:\s*'\/check-email'/)
   assert.doesNotMatch(routerSource, /verify-registration-otp/)
+  // The emailed link expires (Frappe default 20 minutes); the screen says so.
+  assert.match(checkSource, /expires after 20 minutes/)
+  assert.match(checkSource, /sign up again/i)
+  // Frappe lands customers on /customer/ after set-password; root goes via the auth guard.
+  assert.match(routerSource, /path:\s*'\/',\s*redirect:\s*'\/dashboard'/)
 })

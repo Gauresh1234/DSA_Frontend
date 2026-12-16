@@ -63,7 +63,7 @@ Response: `{ "status": "verification_sent" }`
 - Creates a Website User with role **DSA Portal Customer**, mobile stored on the user, and sends Frappe's standard **email verification link**. **[verify]** Frappe's built-in self sign-up (`disable_signup`) is switched **off** on the local test site, so this method must create the user itself and must not rely on that setting. **[verified on a local site]**
 - Mobile is checked with the existing `clean_mobile` (10 digits, optional 91). **[repo]**
 - **No password is sent.** The customer sets it on Frappe's set-password page, reached from the emailed link, and Frappe's password policy (System Settings) enforces its strength there. The user cannot log in before then. **[agreed 2026-12-16]**
-- After setting the password the customer should land on the portal's login page, not the Frappe desk (needs a role home page or redirect on the backend). **[open, see section 8]**
+- After setting the password Frappe logs the customer in, and a role home page for DSA Portal Customer sends them to `/customer`, not the Frappe desk. The frontend calls `me` when it loads and shows the login page only if that fails. **[agreed 2026-12-16, see section 8]**
 - To avoid revealing which emails are registered, an already-registered email gets the same response as a new one. **[proposal]**
 - **Not in version 1:** CAPTCHA, security questions, the 6-digit email OTP. The frontend will drop those screens.
 
@@ -71,14 +71,14 @@ Response: `{ "status": "verification_sent" }`
 
 - Login: `POST /api/method/login` with `{ "usr": email, "pwd": password }`. Logout: `POST /api/method/logout`. Both are standard Frappe. **[verify]** The frontend adapter already calls them.
 - **Forgot password:** Frappe's standard reset sends an email link (not an OTP). The frontend replaces its 3-step OTP screen with one "email me a link" step. **[verify]**
-- **`me`** (GET, logged in): returns what the dashboard header needs, **and the CSRF token**:
+- **`me`** (**GET only**, logged in): returns what the dashboard header needs, **and the CSRF token**. It is GET because after a page reload a POST would need the token the frontend does not have yet. **[agreed 2026-12-16]**
 ```json
 {
   "email": "asha@example.com", "first_name": "Asha", "last_name": "Tester", "mobile": "9876543210",
   "csrf_token": "<value of frappe.sessions.get_csrf_token()>"
 }
 ```
-Guest or a staff user without the customer role gets a permission error. The frontend calls this after login (the session, and so the token, changes at login), keeps the token in memory and sends it as `X-Frappe-CSRF-Token` on every POST. **Why:** on a running v16.62 site, Frappe never sets a `csrf_token` cookie, `get_csrf_token` is not whitelisted, and `frappe.auth.get_logged_user` is login-required (a guest gets a permission error, not `"Guest"`). **[verified on a local site]** The alternative is serving the built frontend from a Frappe `www` page that injects the token, as the CRM app does.
+Guest or a staff user without the customer role gets a permission error. The frontend calls this when the app loads and again after every login (the session, and so the token, changes at login), keeps the token in memory and sends it as `X-Frappe-CSRF-Token` on every POST. **Why:** on a running v16.62 site, Frappe never sets a `csrf_token` cookie, `get_csrf_token` is not whitelisted, and `frappe.auth.get_logged_user` is login-required (a guest gets a permission error, not `"Guest"`). **[verified on a local site]** The alternative is serving the built frontend from a Frappe `www` page that injects the token, as the CRM app does.
 
 ### 3.3 `create_enquiry` (logged in, POST)
 
@@ -194,10 +194,17 @@ Once an application exists for the lead, its status wins over the lead's. **[pro
 ## 8. New points raised by the frontend (2026-12-16)
 
 1. **Where the customer lands after the email link.** Both the verification link and the reset link open a Frappe page. After the password is set, send the customer to the portal login (for example by a role home page for DSA Portal Customer, or a redirect), not the Frappe desk. Which URL?
+   **Answer:** a role home page for DSA Portal Customer. Frappe logs the customer in as soon as they set the password, so they arrive at `/customer`. The frontend calls `me` on load and shows login only if it fails.
 2. **Resend verification.** If the link expires, what does the customer do? Version 1 plan: repeat sign-up (same response). Is a `resend_verification` method wanted instead?
-3. **Hosting path.** The frontend will build for the base path `/portal/` (router base from `BASE_URL`). OK? Deep links such as `/portal/enquiries/CRM-LEAD-2026-00012` need a catch-all route to the SPA's `index.html` on the Frappe side.
+   **Answer:** repeating sign-up is fine, no resend method. If the account has no password yet, a new link is sent; the response is the same in every case. Frappe's default link expiry is 20 minutes, so the "check your email" screen says the link expires and the customer can sign up again for a new one.
+3. **Hosting path.** The frontend builds for the base path `/customer/` (router base from `BASE_URL`; `npm run build:customer`). Not `/portal/`, because Frappe already has its own page there. Deep links such as `/customer/enquiries/CRM-LEAD-2026-00012` need a catch-all route to the SPA's `index.html` on the Frappe side.
+   **Answer:** `/customer/` agreed. Kalyani adds the page and the catch-all route for deep links.
 4. **Preferred branch.** Customers do not know branch codes. Version 1 frontend will **not** send `preferred_branch`; the default intake branch and the referral code decide. If a branch picker is wanted later, a public `list_branches` method (name, city, state) is needed.
+   **Answer:** fine to leave out. Enquiries use the referral code's branch, or else the default intake branch. `list_branches` can come later.
 5. **CSRF token.** `me` returns `csrf_token` (see 3.2), because Frappe never sets a `csrf_token` cookie. Please confirm.
+   **Answer:** agreed. `me` returns `csrf_token` and is GET only (a POST after a page reload would need the token the frontend does not have yet). The frontend calls `me` again after every login, because the token changes with each session.
 6. **Consent wording.** The frontend sends `consent.version`. Who supplies the approved consent text and its version string? The frontend uses a placeholder constant until it is given.
+   **Answer:** keep the placeholder for now. Kalyani will confirm who approves the wording and send the final text and version. We must not go live with the placeholder.
 7. **Errors.** Please raise validation problems with `frappe.throw` and a plain-language message (the frontend shows it as is), including the unknown-referral-code message and the 5-open-enquiries limit.
+   **Answer:** yes, plain `frappe.throw` messages. Some existing messages and Frappe's own can contain HTML tags, so the frontend strips the tags and shows the result as text, never as HTML.
 8. **Local test.** A site with your methods on it would let the frontend be tested end to end. The local `dsaloan.local` site can be used once the methods are installed.

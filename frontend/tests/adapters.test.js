@@ -247,6 +247,9 @@ test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, rese
   assert.equal(calls[1].url, 'https://dsaloan.local/api/method/login')
   assert.equal(calls[1].init.headers['X-Frappe-CSRF-Token'], undefined)
   assert.equal(calls[2].url, `https://dsaloan.local${PORTAL_METHOD_PREFIX}me`)
+  // me is GET only (a POST after a reload would need the token we do not have yet)
+  assert.equal(calls[2].init.method, 'GET')
+  assert.equal(calls[2].init.body, undefined)
 
   // Cached me avoids redundant requests
   const meCached = await adapter.getCurrentCustomer()

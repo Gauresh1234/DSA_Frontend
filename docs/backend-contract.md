@@ -13,7 +13,7 @@ This document defines the HTTP contract implemented by `frontend/src/services/ap
 ## Global Transport, Auth, and CSRF Rules
 
 - **Adapter selection**: `VITE_API_ADAPTER` accepts `frappe` (default) or `mock`.
-- **Site URL**: Same-origin requests (`window.location.origin`) by default so the Vite `/api` dev proxy (`VITE_DEV_FRAPPE_URL` -> `Host: VITE_DEV_FRAPPE_SITE`) or Frappe `/portal/` hosting keeps cookies first-party. Optional `VITE_FRAPPE_SITE_URL` overrides the origin.
+- **Site URL**: Same-origin requests (`window.location.origin`) by default so the Vite `/api` dev proxy (`VITE_DEV_FRAPPE_URL` -> `Host: VITE_DEV_FRAPPE_SITE`) or Frappe `/customer/` hosting keeps cookies first-party. Optional `VITE_FRAPPE_SITE_URL` overrides the origin.
 - **Credentials & encoding**: `credentials: 'include'`, `Accept: application/json`, and `Content-Type: application/json` whenever a request body is sent.
 - **Frappe response envelope**: Standard Frappe responses wrap return values inside `{ "message": ... }`. `frappeAdapter.js` unwraps `payload.message`.
 - **In-memory CSRF token**: Verified against `dsaloan.local`, Frappe does not set a JavaScript-readable `csrf_token` cookie on `HttpOnly` / same-site responses. Instead, `customer_portal.me` returns `{ csrf_token }` inside `message`. `frappeAdapter.js` holds it in module memory only:

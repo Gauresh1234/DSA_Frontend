@@ -21,11 +21,11 @@ Frontend web application for FinConnect built with Vue 3, Vite, and Tailwind CSS
 2. Configure environment variables (`frontend/.env.example` -> `frontend/.env.local`):
 
    - `VITE_API_ADAPTER` — Customer portal API adapter: `frappe` (default) or `mock` (in-memory seeded demo data with `demo@example.com` / `Demo-Pass-2026`).
-   - `VITE_FRAPPE_SITE_URL` — Optional Frappe site origin. Leave empty in local development so browser requests use `http://localhost:5173/api/...` via the Vite proxy, or when bundled into Frappe under `/portal/`.
+   - `VITE_FRAPPE_SITE_URL` — Optional Frappe site origin. Leave empty in local development so browser requests use `http://localhost:5173/api/...` via the Vite proxy, or when bundled into Frappe under `/customer/`.
    - `VITE_DEV_FRAPPE_URL` — Upstream Frappe server proxied by Vite for `/api` in `npm run dev` (default `http://127.0.0.1:8001`).
    - `VITE_DEV_FRAPPE_SITE` — `Host` header injected on `/api` proxy requests (default `dsaloan.local`).
    - `VITE_FRAPPE_DEMO_MODE` — Controls initial sample mode on `/dashboards` (`false` connects to live Frappe, `true` shows sample data).
-   - `VITE_BASE_PATH` — App base path (`/` in dev; `build:portal` overrides to `/portal/`).
+   - `VITE_BASE_PATH` — App base path (`/` in dev; `build:customer` overrides to `/customer/`).
 
 ## Running Modes
 
@@ -66,11 +66,11 @@ See [`docs/backend-contract.md`](./docs/backend-contract.md) for the v1 Frappe e
 
 ## Production Builds
 
-- **Portal build served from Frappe under `/portal/`**:
+- **Customer portal build served from Frappe under `/customer/`** (Frappe keeps its own page at `/portal`, so the portal does not use that path):
 
   ```bash
   cd frontend
-  npm run build:portal
+  npm run build:customer
   ```
 
 - **Default root build (`/`)**:

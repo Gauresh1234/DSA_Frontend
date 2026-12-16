@@ -3,8 +3,11 @@ import { createCustomerAuthGuard } from './guards'
 
 const routes = [
   {
+    // Frappe lands a customer on /customer/ right after they set their
+    // password and are logged in. The dashboard guard calls me() and only
+    // falls back to /login (with a redirect back) if there is no session.
     path: '/',
-    redirect: '/login',
+    redirect: '/dashboard',
   },
   {
     path: '/register',
