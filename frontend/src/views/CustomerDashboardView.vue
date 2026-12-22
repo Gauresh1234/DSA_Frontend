@@ -1,100 +1,74 @@
 <script setup>
-import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import {
-  ArrowLeftRight,
-  Building2,
-  Calculator,
-  CircleAlert,
-  CircleCheck,
-  CircleHelp,
-  FileText,
-  Hammer,
-  House,
-  KeyRound,
-  LoaderCircle,
-  LogOut,
-  Mail,
-  MapPin,
-  Phone,
-  RotateCw,
-  ShieldCheck,
-  UserRound,
-} from '@lucide/vue'
+import { CircleAlert, LoaderCircle, RotateCw, TriangleAlert } from '@lucide/vue'
 
-import FinConnectLogo from '@/components/auth/FinConnectLogo.vue'
-import { LOAN_TYPES, LOAN_TYPE_SUMMARIES } from '@/config/loanCatalog'
+import CustomerShell from '@/components/dashboard/CustomerShell.vue'
+import EnquiryCard from '@/components/dashboard/EnquiryCard.vue'
+import { LOAN_TYPES } from '@/config/loanCatalog'
 import { getApiErrorMessage, getCurrentCustomer, getEnquiries, requestPasswordReset } from '@/services/api'
 import {
-  ENQUIRY_TRACKER_STAGES,
-  computeEnquiryKpis,
-  getStageBadgeVariant,
-  getStageLabel,
-  getStageTrackerIndex,
-  isOutcomeStage,
-} from '@/services/enquiryStages'
+  ENQUIRY_GROUPS,
+  formatLoanAmount,
+  getDefaultGroup,
+  getGreeting,
+  getHeroSummary,
+  groupEnquiries,
+} from '@/services/dashboardSummary'
+import {
+  getSnapshotToken,
+  readDashboardSnapshot,
+  rememberDashboardGroup,
+  saveDashboardSnapshot,
+} from '@/services/dashboardSnapshot'
+import { startSignedInPasswordReset } from '@/services/passwordResetHandoff'
+import { getStageLabel } from '@/services/enquiryStages'
 import { logoutCustomerSession } from '@/services/session'
 
 const route = useRoute()
 const router = useRouter()
 
-const NAV = [
-  { id: 'applications', label: 'My enquiries', icon: FileText },
-  { id: 'calculator', label: 'EMI calculator', icon: Calculator },
-  { id: 'profile', label: 'Profile and security', icon: ShieldCheck },
-]
+const activeSection = ref('home')
 
-const activeSection = ref('applications')
+/* Coming back to the dashboard shows what was there at once, then refreshes it. */
+const restored = readDashboardSnapshot()
 
-const customer = ref(null)
-const loading = ref(true)
+const customer = ref(restored?.customer ?? null)
+const loading = ref(!restored)
 const loadError = ref('')
+const enquiriesLoading = ref(!restored)
 const enquiryError = ref('')
 const loggingOut = ref(false)
 const logoutError = ref('')
-const enquiries = ref([])
+const enquiries = ref(restored?.enquiries ?? [])
+const activeGroup = ref(restored?.group ?? 'in_progress')
 const resetSending = ref(false)
-const resetRequestMessage = ref('')
 const resetRequestError = ref('')
 
-let observer = null
-
 /* ------------------------------------------------------------------
- * Customer profile (from customer_portal.me)
+ * Customer profile (from customer_portal.me) and enquiries
  * ------------------------------------------------------------------ */
 
-const today = new Intl.DateTimeFormat('en-IN', {
-  weekday: 'long',
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-}).format(new Date())
+const greeting = getGreeting()
 
 const fullName = computed(() =>
   customer.value ? `${customer.value.firstName || ''} ${customer.value.lastName || ''}`.trim() : ''
 )
 
-const dashboardKpis = computed(() => {
-  const summary = computeEnquiryKpis(enquiries.value)
-  return [
-    { label: 'My enquiries', value: summary.total },
-    { label: 'Action needed', value: summary.actionNeeded },
-    { label: 'Disbursed', value: summary.disbursed },
-    { label: 'Requested amount', value: formatRupees(summary.requestedAmount) },
-  ]
-})
+const groups = computed(() => groupEnquiries(enquiries.value))
+const visibleEnquiries = computed(() => groups.value[activeGroup.value])
+const attentionEnquiries = computed(() => enquiries.value.filter(item => Boolean(item.action_needed)))
+const heroSummary = computed(() => getHeroSummary(enquiries.value))
 
-const actionNeededEnquiries = computed(() => enquiries.value.filter(item => Boolean(item.action_needed)))
+watch(activeGroup, rememberDashboardGroup)
 
-const initials = computed(() => {
-  if (!customer.value) return ''
-  const first = customer.value.firstName?.[0] ?? ''
-  const last = customer.value.lastName?.[0] ?? ''
-  return (first + last).toUpperCase() || '?'
-})
-
-async function loadCustomer() {
-  loading.value = true
+/* `quiet` refreshes behind what is already on screen. */
+async function loadCustomer({ quiet = false } = {}) {
+  const snapshotToken = getSnapshotToken()
+  if (!quiet) {
+    loading.value = true
+    enquiriesLoading.value = true
+  }
   loadError.value = ''
   enquiryError.value = ''
 
@@ -127,17 +101,19 @@ async function loadCustomer() {
   try {
     const response = await getEnquiries()
     enquiries.value = Array.isArray(response?.items) ? response.items : []
+    if (!quiet) activeGroup.value = getDefaultGroup(groups.value)
+    saveDashboardSnapshot(
+      { customer: customer.value, enquiries: enquiries.value, group: activeGroup.value },
+      snapshotToken
+    )
   } catch (error) {
     enquiries.value = []
     enquiryError.value = getApiErrorMessage(
       error,
       'We could not load your enquiries. Retry when the backend is available.'
     )
-  }
-
-  if (customer.value) {
-    await nextTick()
-    observeSections()
+  } finally {
+    enquiriesLoading.value = false
   }
 }
 
@@ -157,56 +133,82 @@ async function handleLogout() {
   }
 }
 
+async function handleChangePassword() {
+  if (resetSending.value) return
+  const email = customer.value?.email
+  if (!email) {
+    router.push({ name: 'ForgotPassword' })
+    return
+  }
+
+  resetSending.value = true
+  resetRequestError.value = ''
+
+  try {
+    /* Sends the code, then opens the reset page at the step where it is entered. */
+    const response = await startSignedInPasswordReset({ email, requestReset: requestPasswordReset, router })
+    if (response?.success === false) {
+      resetRequestError.value = response.message || 'Unable to send a verification code.'
+    }
+  } catch (error) {
+    resetRequestError.value = getApiErrorMessage(
+      error,
+      'Unable to send a verification code right now.'
+    )
+  } finally {
+    resetSending.value = false
+  }
+}
+
 /* ------------------------------------------------------------------
- * Section navigation
+ * Navigation
  * ------------------------------------------------------------------ */
 
-function scrollToSection(id) {
+function startEnquiry() {
+  router.push({ name: 'NewEnquiry' })
+}
+
+function viewEnquiry(id) {
+  router.push({ name: 'EnquiryDetails', params: { id } })
+}
+
+function goToSection(id) {
+  if (id === 'new') {
+    startEnquiry()
+    return
+  }
+
   const target = document.getElementById(id)
   if (!target) return
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
+  /* Outlines the section, which shows where it is when the page cannot scroll. */
+  target.focus({ preventScroll: true })
   activeSection.value = id
 }
 
-function observeSections() {
-  observer?.disconnect()
+/* Section links from other pages arrive as /dashboard#profile. */
+async function openLinkedSection() {
+  const id = route.hash.slice(1)
+  if (!id || !customer.value) return
+  await nextTick()
+  goToSection(id)
+  router.replace({ name: 'CustomerDashboard' })
+}
 
-  observer = new IntersectionObserver(
-    entries => {
-      const visible = entries
-        .filter(entry => entry.isIntersecting)
-        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
+let lastScrollY = 0
 
-      if (visible.length) activeSection.value = visible[0].target.id
-    },
-    { rootMargin: '0px 0px -60% 0px', threshold: 0 }
-  )
-
-  NAV.forEach(item => {
-    const element = document.getElementById(item.id)
-    if (element) observer.observe(element)
-  })
+function handleScroll() {
+  if (window.scrollY < lastScrollY && window.scrollY < 40) activeSection.value = 'home'
+  lastScrollY = window.scrollY
 }
 
 /* ------------------------------------------------------------------
  * EMI calculator (illustrative maths only, no offers)
  * ------------------------------------------------------------------ */
 
-const LOAN_TYPE_VISUALS = {
-  'Home Loan': { icon: House, color: '#2F6FEB', soft: '#EAF1FF' },
-  'Loan Against Property': { icon: Building2, color: '#7A5AF8', soft: '#F1EDFF' },
-  'Balance Transfer': { icon: ArrowLeftRight, color: '#0E9F77', soft: '#E6F7F1' },
-  Plot: { icon: MapPin, color: '#EE6A45', soft: '#FFF0EB' },
-  'Plot + Construction': { icon: Hammer, color: '#D9A323', soft: '#FDF5DF' },
-}
-
-const calculatorLoanTypes = LOAN_TYPES.map(name => ({
-  name,
-  description: LOAN_TYPE_SUMMARIES[name] || '',
-  ...LOAN_TYPE_VISUALS[name],
-}))
+const calculatorLoanTypes = LOAN_TYPES
 
 const LIMITS = {
   amount: { min: 0, max: 10000000, step: 10000 },
@@ -221,14 +223,9 @@ function clamp(value, { min, max }) {
   return Math.min(max, Math.max(min, Number(value) || min))
 }
 
-function selectProduct(name) {
-  if (!LOAN_TYPES.includes(name)) return
-  selectedProduct.value = name
-}
-
 const emi = computed(() => {
   if (!(Number(calc.amount) > 0 && Number(calc.rate) > 0 && Number(calc.years) > 0)) {
-    return { principal: 0, months: 0, monthly: 0, total: 0, interest: 0, principalShare: 0 }
+    return { months: 0, monthly: 0, total: 0, interest: 0 }
   }
 
   const principal = clamp(calc.amount, LIMITS.amount)
@@ -241,14 +238,7 @@ const emi = computed(() => {
 
   const total = monthly * months
 
-  return {
-    principal,
-    months,
-    monthly,
-    total,
-    interest: total - principal,
-    principalShare: principal / total,
-  }
+  return { months, monthly, total, interest: total - principal }
 })
 
 const rupee = new Intl.NumberFormat('en-IN', {
@@ -261,11 +251,7 @@ function formatRupees(value) {
   return rupee.format(Math.round(value))
 }
 
-
-/* ------------------------------------------------------------------
- * Animated EMI figure: counts to the new value when inputs change.
- * ------------------------------------------------------------------ */
-
+/* Animated EMI figure: counts to the new value when inputs change. */
 const shownEmi = ref(0)
 let emiFrame = 0
 
@@ -297,54 +283,6 @@ watch(
   { immediate: true }
 )
 
-const sectionTitle = computed(() => NAV.find(item => item.id === activeSection.value)?.label ?? 'Overview')
-
-function formatEnquiryDate(value) {
-  return value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value)) : 'just now'
-}
-
-function startEnquiry() {
-  router.push({ name: 'NewEnquiry' })
-}
-
-function viewEnquiry(id) {
-  router.push({ name: 'EnquiryDetails', params: { id } })
-}
-
-function stageChipClass(item) {
-  return `fc-chip--${getStageBadgeVariant(item)}`
-}
-
-async function handleChangePassword() {
-  if (resetSending.value) return
-  const email = customer.value?.email
-  if (!email) {
-    router.push({ name: 'ForgotPassword' })
-    return
-  }
-
-  resetSending.value = true
-  resetRequestMessage.value = ''
-  resetRequestError.value = ''
-
-  try {
-    const response = await requestPasswordReset({ email })
-    if (response?.success === false) {
-      resetRequestError.value = response.message || 'Unable to send password reset instructions.'
-      return
-    }
-    resetRequestMessage.value =
-      response?.message || 'Password reset instructions have been sent to your email.'
-  } catch (error) {
-    resetRequestError.value = getApiErrorMessage(
-      error,
-      'Unable to send password reset instructions right now.'
-    )
-  } finally {
-    resetSending.value = false
-  }
-}
-
 function startEnquiryWithEstimate() {
   const query = { loan_type: selectedProduct.value }
   if (Number(calc.amount) > 0) query.amount = String(Math.round(Number(calc.amount)))
@@ -352,880 +290,566 @@ function startEnquiryWithEstimate() {
   router.push({ name: 'NewEnquiry', query })
 }
 
-function stageBadgeFallback(stage) {
-  return String(stage || 'received').replaceAll('_', ' ')
-}
-
-onMounted(loadCustomer)
+onMounted(() => {
+  window.addEventListener('scroll', handleScroll, { passive: true })
+  loadCustomer({ quiet: Boolean(restored) }).then(openLinkedSection)
+})
 
 onBeforeUnmount(() => {
-  observer?.disconnect()
+  window.removeEventListener('scroll', handleScroll)
   cancelAnimationFrame(emiFrame)
 })
 </script>
 
 <template>
-  <div class="db">
-    <!-- Sidebar -->
-    <aside class="db-side">
-      <RouterLink to="/dashboard" class="db-side__logo" aria-label="FinConnect home">
-        <FinConnectLogo variant="light" :height="30" />
-      </RouterLink>
+  <CustomerShell
+    :customer="customer"
+    :active="activeSection"
+    :logging-out="loggingOut"
+    @navigate="goToSection"
+    @logout="handleLogout"
+  >
+    <!-- Loading -->
+    <div v-if="loading" class="db-skeleton" role="status" aria-label="Loading your account">
+      <div class="db-skeleton__hero"></div>
+      <div class="db-skeleton__block"></div>
+    </div>
 
-      <nav class="db-nav" aria-label="Dashboard sections">
-        <button
-          v-for="item in NAV"
-          :key="item.id"
-          type="button"
-          class="db-nav__item"
-          :class="{ 'is-active': activeSection === item.id }"
-          :aria-current="activeSection === item.id ? 'location' : undefined"
-          :aria-label="item.label"
-          :disabled="!customer"
-          @click="scrollToSection(item.id)"
-        >
-          <component :is="item.icon" :size="18" aria-hidden="true" />
-          <span>{{ item.label }}</span>
-        </button>
-      </nav>
-
-      <div class="db-side__help">
-        <CircleHelp :size="18" aria-hidden="true" />
+    <!-- Error -->
+    <div v-else-if="loadError" class="db-card fc-stack-s" role="alert">
+      <div class="fc-alert fc-alert--error">
+        <CircleAlert :size="18" aria-hidden="true" />
         <div>
-          <strong>Need help?</strong>
-          <p>Verification, passwords and locked accounts.</p>
-          <RouterLink to="/help" class="fc-link">Open the help centre</RouterLink>
+          <p class="fc-alert__title">Your account didn't load</p>
+          <p>{{ loadError }}</p>
         </div>
       </div>
-    </aside>
+      <div>
+        <button type="button" class="fc-btn" @click="loadCustomer">
+          <RotateCw :size="16" aria-hidden="true" />
+          Try again
+        </button>
+      </div>
+    </div>
 
-    <div class="db-main">
-      <!-- Top bar -->
-      <header class="db-top">
-        <div class="db-top__title">
-          <span class="db-top__section">{{ sectionTitle }}</span>
-          <span class="db-top__date">{{ today }}</span>
+    <template v-else-if="customer">
+      <div v-if="logoutError" class="fc-alert fc-alert--error" role="alert">
+        <CircleAlert :size="18" aria-hidden="true" />
+        <p>{{ logoutError }}</p>
+      </div>
+
+      <section id="home" class="db-hero" tabindex="-1" aria-labelledby="home-title">
+        <div>
+          <h1 id="home-title">{{ greeting }}<template v-if="customer.firstName">, {{ customer.firstName }}</template></h1>
+          <p v-if="!enquiriesLoading && !enquiryError">{{ heroSummary }}</p>
         </div>
+        <button type="button" class="fc-btn db-hero__cta" @click="startEnquiry()">+ New enquiry</button>
+      </section>
 
-        <div v-if="customer" class="db-top__user">
-          <span class="db-avatar" aria-hidden="true">{{ initials }}</span>
-          <span class="db-top__name">
-            <strong>{{ fullName }}</strong>
-            <small>{{ customer.email }}</small>
-          </span>
-          <button
-            type="button"
-            class="fc-btn fc-btn--secondary"
-            :aria-label="loggingOut ? 'Logging out' : 'Log out'"
-            :disabled="loggingOut"
-            @click="handleLogout"
-          >
-            <LoaderCircle v-if="loggingOut" class="fc-spin" :size="16" aria-hidden="true" />
-            <LogOut v-else :size="16" aria-hidden="true" />
-            <span class="db-hide-xs">{{ loggingOut ? 'Logging out…' : 'Log out' }}</span>
-          </button>
+      <section v-if="attentionEnquiries.length" aria-labelledby="attention-title">
+        <div class="db-label">
+          <h2 id="attention-title" class="fc-h2">Needs your attention</h2>
+          <span class="db-count">{{ attentionEnquiries.length }}</span>
         </div>
-      </header>
-
-      <main class="db-content">
-        <!-- Loading -->
-        <div v-if="loading" class="db-skeleton" role="status" aria-label="Loading your account">
-          <div class="db-skeleton__hero"></div>
-          <div class="db-skeleton__row">
-            <div></div><div></div><div></div>
-          </div>
-        </div>
-
-        <!-- Error -->
-        <div v-else-if="loadError" class="db-card fc-stack-s" role="alert">
-          <div class="fc-alert fc-alert--error">
-            <CircleAlert :size="18" aria-hidden="true" />
+        <div class="db-todo">
+          <article v-for="item in attentionEnquiries" :key="item.id" class="db-task">
+            <span class="db-task__icon"><TriangleAlert :size="20" aria-hidden="true" /></span>
             <div>
-              <p class="fc-alert__title">Your account didn't load</p>
-              <p>{{ loadError }}</p>
+              <h3>{{ getStageLabel(item) }}</h3>
+              <p>{{ item.loan_type }}, {{ formatLoanAmount(item.amount) }}. Our team needs details or documents and will contact you directly.</p>
+              <button type="button" class="db-task__button" @click="viewEnquiry(item.id)">View details</button>
             </div>
-          </div>
-          <div>
-            <button type="button" class="fc-btn" @click="loadCustomer">
-              <RotateCw :size="16" aria-hidden="true" />
-              Try again
-            </button>
-          </div>
+          </article>
         </div>
+      </section>
 
-        <template v-else-if="customer">
-          <div v-if="logoutError" class="fc-alert fc-alert--error" role="alert">
-            <CircleAlert :size="18" aria-hidden="true" />
-            <p>{{ logoutError }}</p>
+      <div class="db-cols">
+        <!-- My enquiries -->
+        <section class="db-enquiries" aria-label="My enquiries">
+          <div v-if="enquiriesLoading" class="db-card db-status" role="status">
+            <LoaderCircle class="fc-spin" :size="18" aria-hidden="true" />
+            Loading your enquiries…
           </div>
 
-          <div v-if="enquiryError" class="fc-alert fc-alert--error db-enquiry-error" role="alert">
-            <CircleAlert :size="18" aria-hidden="true" />
-            <div><p class="fc-alert__title">My enquiries could not load</p><p>{{ enquiryError }}</p></div>
-            <button type="button" class="fc-btn fc-btn--secondary" @click="loadCustomer">Try again</button>
+          <div v-else-if="enquiryError" class="db-card fc-stack-s" role="alert">
+            <div class="fc-alert fc-alert--error">
+              <CircleAlert :size="18" aria-hidden="true" />
+              <div>
+                <p class="fc-alert__title">My enquiries could not load</p>
+                <p>{{ enquiryError }}</p>
+              </div>
+            </div>
+            <div>
+              <button type="button" class="fc-btn fc-btn--secondary" @click="loadCustomer">Try again</button>
+            </div>
           </div>
 
-          <section class="db-kpis" aria-label="Your enquiry summary">
-            <article v-for="item in dashboardKpis" :key="item.label" class="db-kpi">
-              <span>{{ item.label }}</span>
-              <strong>{{ item.value }}</strong>
-            </article>
-          </section>
+          <div v-else-if="!enquiries.length" class="db-card db-empty">
+            <h2>Start your first loan enquiry</h2>
+            <ol class="db-how">
+              <li><em aria-hidden="true">1</em><b>Tell us what you need</b>Loan type, amount and city.</li>
+              <li><em aria-hidden="true">2</em><b>We review it</b>Our team checks your details.</li>
+              <li><em aria-hidden="true">3</em><b>Follow every step</b>See the stage of your enquiry here.</li>
+            </ol>
+            <button type="button" class="fc-btn" @click="startEnquiry()">+ New enquiry</button>
+          </div>
 
-          <!-- My enquiries -->
-          <section id="applications" class="db-section db-card" aria-labelledby="applications-title">
-            <div class="db-enquiries__heading">
-              <div>
-                <h2 id="applications-title" class="fc-h2">My enquiries</h2>
-                <p class="fc-note">Your saved and submitted loan enquiries, all in one place.</p>
-              </div>
-              <button type="button" class="fc-btn" @click="startEnquiry()">+ New enquiry</button>
-            </div>
-            <div v-if="actionNeededEnquiries.length" class="db-attention">
-              <div>
-                <strong>Action needed</strong>
-                <p>{{ actionNeededEnquiries.length }} {{ actionNeededEnquiries.length === 1 ? 'enquiry requires' : 'enquiries require' }} your attention.</p>
-              </div>
-              <button type="button" class="fc-btn fc-btn--secondary" @click="viewEnquiry(actionNeededEnquiries[0].id)">View enquiry</button>
-            </div>
-            <div v-if="!enquiries.length" class="db-empty">
-              <span class="db-empty__icon"><FileText :size="24" aria-hidden="true" /></span>
-              <strong>No enquiries yet</strong>
-              <p>Start an enquiry and your submissions and stage updates will appear here.</p>
-              <button type="button" class="fc-btn" @click="startEnquiry()">+ New enquiry</button>
-            </div>
-            <article v-for="item in enquiries" :key="item.id" class="db-enquiry-card">
-              <div class="db-enquiry-card__top">
-                <div>
-                  <h3>{{ item.loan_type }} · {{ formatRupees(item.amount) }}</h3>
-                  <p>
-                    {{ item.reference || item.id }}<template v-if="item.loan_purpose"> · {{ item.loan_purpose }}</template> · started {{ formatEnquiryDate(item.created) }} · updated {{ formatEnquiryDate(item.updated) }}
-                  </p>
-                </div>
-                <div class="fc-row-wrap">
-                  <span v-if="item.action_needed" class="fc-chip fc-chip--wait">Action needed</span>
-                  <span class="fc-chip" :class="stageChipClass(item)">{{ getStageLabel(item) || stageBadgeFallback(item.stage) }}</span>
-                </div>
-              </div>
-              <div v-if="!isOutcomeStage(item.stage)" class="db-stage-track" aria-label="Enquiry stage">
-                <div
-                  v-for="(stage, index) in ENQUIRY_TRACKER_STAGES"
-                  :key="stage.key"
-                  :class="{
-                    'is-done': index < getStageTrackerIndex(item.stage),
-                    'is-current': index === getStageTrackerIndex(item.stage),
-                  }"
+          <template v-else>
+            <div class="db-enquiries__head">
+              <h2 class="fc-h2">My enquiries</h2>
+              <div class="db-filter" role="group" aria-label="Filter enquiries">
+                <button
+                  v-for="group in ENQUIRY_GROUPS"
+                  :key="group.key"
+                  type="button"
+                  :class="{ 'is-on': activeGroup === group.key }"
+                  :aria-pressed="activeGroup === group.key"
+                  @click="activeGroup = group.key"
                 >
-                  <span></span><small>{{ stage.label }}</small>
-                </div>
-              </div>
-              <p v-else class="fc-note">Outcome: {{ getStageLabel(item) }}</p>
-              <button type="button" class="fc-btn fc-btn--secondary db-enquiry-card__actions" @click="viewEnquiry(item.id)">View details</button>
-            </article>
-          </section>
-
-          <!-- Calculator -->
-          <section id="calculator" class="db-section db-card" aria-labelledby="calculator-title">
-            <div>
-              <h2 id="calculator-title" class="fc-h2">EMI calculator</h2>
-              <p class="fc-note" style="margin-top: 4px">Choose a loan type and enter your amount, rate and tenure to estimate an EMI.</p>
-            </div>
-
-            <div class="db-products" role="radiogroup" aria-label="Loan type">
-              <button
-                v-for="item in calculatorLoanTypes"
-                :key="item.name"
-                type="button"
-                role="radio"
-                class="fc-tile db-product"
-                :class="{ 'is-on': selectedProduct === item.name }"
-                :style="{ '--c': item.color, '--s': item.soft }"
-                :aria-checked="selectedProduct === item.name"
-                @click="selectProduct(item.name)"
-              >
-                <span class="db-product__icon"><component :is="item.icon" :size="18" aria-hidden="true" /></span>
-                <b>{{ item.name }}</b>
-                <span>{{ item.description }}</span>
-              </button>
-            </div>
-
-            <div class="db-calc">
-              <div class="db-calc__inputs">
-                <div class="fc-field">
-                  <div class="fc-split">
-                    <label for="calc-amount" class="fc-label">Loan amount</label>
-                    <span class="db-calc__readout">{{ formatRupees(emi.principal) }}</span>
-                  </div>
-                  <input
-                    v-model.number="calc.amount"
-                    class="db-range"
-                    type="range"
-                    aria-label="Loan amount slider"
-                    :min="LIMITS.amount.min"
-                    :max="LIMITS.amount.max"
-                    :step="LIMITS.amount.step"
-                  />
-                  <input
-                    id="calc-amount"
-                    v-model.number="calc.amount"
-                    class="fc-input"
-                    type="number"
-                    inputmode="numeric"
-                    :min="LIMITS.amount.min"
-                    :max="LIMITS.amount.max"
-                    :step="LIMITS.amount.step"
-                  />
-                </div>
-
-                <div class="fc-grid-2">
-                  <div class="fc-field">
-                    <div class="fc-split">
-                      <label for="calc-rate" class="fc-label">Interest rate</label>
-                      <span class="db-calc__readout">{{ calc.rate }}%</span>
-                    </div>
-                    <input
-                      v-model.number="calc.rate"
-                      class="db-range"
-                      type="range"
-                      aria-label="Interest rate slider"
-                      :min="LIMITS.rate.min"
-                      :max="LIMITS.rate.max"
-                      :step="LIMITS.rate.step"
-                    />
-                    <input
-                      id="calc-rate"
-                      v-model.number="calc.rate"
-                      class="fc-input"
-                      type="number"
-                      inputmode="decimal"
-                      :min="LIMITS.rate.min"
-                      :max="LIMITS.rate.max"
-                      :step="LIMITS.rate.step"
-                    />
-                  </div>
-                  <div class="fc-field">
-                    <div class="fc-split">
-                      <label for="calc-years" class="fc-label">Tenure</label>
-                      <span class="db-calc__readout">{{ calc.years }} {{ calc.years === 1 ? 'year' : 'years' }}</span>
-                    </div>
-                    <input
-                      v-model.number="calc.years"
-                      class="db-range"
-                      type="range"
-                      aria-label="Tenure slider"
-                      :min="LIMITS.years.min"
-                      :max="LIMITS.years.max"
-                      :step="LIMITS.years.step"
-                    />
-                    <input
-                      id="calc-years"
-                      v-model.number="calc.years"
-                      class="fc-input"
-                      type="number"
-                      inputmode="numeric"
-                      :min="LIMITS.years.min"
-                      :max="LIMITS.years.max"
-                      :step="LIMITS.years.step"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div class="db-result" aria-live="polite">
-                <span class="db-result__label">Your monthly payment</span>
-                <p class="db-result__value">{{ formatRupees(shownEmi) }}</p>
-                <span class="db-result__meta">for {{ emi.months }} months</span>
-
-                <div class="db-bar" aria-hidden="true">
-                  <span :style="{ width: `${emi.principalShare * 100}%` }"></span>
-                </div>
-
-                <dl class="db-result__rows">
-                  <div><dt><i class="db-key db-key--principal"></i>Principal</dt><dd>{{ formatRupees(emi.principal) }}</dd></div>
-                  <div><dt><i class="db-key db-key--interest"></i>Total interest</dt><dd>{{ formatRupees(emi.interest) }}</dd></div>
-                  <div class="is-total"><dt>Total you repay</dt><dd>{{ formatRupees(emi.total) }}</dd></div>
-                </dl>
-              </div>
-            </div>
-
-            <p class="fc-note">
-              This is an estimate. Your lending partner sets the final rate and tenure after an eligibility check.
-            </p>
-            <button type="button" class="fc-btn" @click="startEnquiryWithEstimate">Start an enquiry with these values</button>
-          </section>
-
-          <!-- Profile -->
-          <section id="profile" class="db-section db-card" aria-labelledby="profile-title">
-            <h2 id="profile-title" class="fc-h2">Profile and security</h2>
-            <div class="fc-list">
-              <div class="fc-row">
-                <span class="db-row-label"><UserRound :size="16" aria-hidden="true" />Full name</span>
-                <span class="fc-row__value">{{ fullName }}</span>
-              </div>
-              <div class="fc-row">
-                <span class="db-row-label"><Mail :size="16" aria-hidden="true" />Email</span>
-                <span class="fc-row__value">{{ customer.email }}</span>
-              </div>
-              <div class="fc-row">
-                <span class="db-row-label"><Phone :size="16" aria-hidden="true" />Mobile</span>
-                <span class="fc-row__value">{{ customer.mobile || 'Not provided' }}</span>
-              </div>
-              <div class="fc-row">
-                <span class="db-row-label"><KeyRound :size="16" aria-hidden="true" />Password</span>
-                <button type="button" class="fc-link" :disabled="resetSending" @click="handleChangePassword">
-                  {{ resetSending ? 'Sending reset link…' : 'Change password' }}
+                  {{ group.label }} {{ groups[group.key].length }}
                 </button>
               </div>
             </div>
-            <div v-if="resetRequestMessage" class="fc-alert fc-alert--success" role="status">
-              <CircleCheck :size="18" aria-hidden="true" />
-              <p>{{ resetRequestMessage }}</p>
+
+            <EnquiryCard v-for="item in visibleEnquiries" :key="item.id" :enquiry="item" @open="viewEnquiry" />
+            <p v-if="!visibleEnquiries.length" class="db-card db-status">No enquiries here yet.</p>
+          </template>
+        </section>
+
+        <div class="db-side">
+          <!-- Calculator -->
+          <section id="calculator" class="db-card" tabindex="-1" aria-labelledby="calculator-title">
+            <h2 id="calculator-title" class="fc-h2">Plan your EMI</h2>
+
+            <div class="db-field">
+              <label for="calc-type">Loan type</label>
+              <select id="calc-type" v-model="selectedProduct" class="fc-input">
+                <option v-for="name in calculatorLoanTypes" :key="name" :value="name">{{ name }}</option>
+              </select>
             </div>
-            <div v-else-if="resetRequestError" class="fc-alert fc-alert--error" role="alert">
+
+            <div class="db-field">
+              <div class="db-field__top">
+                <label for="calc-amount">Amount (₹) <b>{{ formatLoanAmount(calc.amount) }}</b></label>
+                <input
+                  id="calc-amount"
+                  v-model.number="calc.amount"
+                  class="db-exact"
+                  type="number"
+                  inputmode="numeric"
+                  :min="LIMITS.amount.min"
+                  :max="LIMITS.amount.max"
+                  :step="LIMITS.amount.step"
+                />
+              </div>
+              <input
+                v-model.number="calc.amount"
+                class="db-range"
+                type="range"
+                aria-label="Loan amount slider"
+                :min="LIMITS.amount.min"
+                :max="LIMITS.amount.max"
+                :step="LIMITS.amount.step"
+              />
+            </div>
+
+            <div class="db-field">
+              <div class="db-field__top">
+                <label for="calc-rate">Interest rate (%)</label>
+                <input
+                  id="calc-rate"
+                  v-model.number="calc.rate"
+                  class="db-exact db-exact--short"
+                  type="number"
+                  inputmode="decimal"
+                  :min="LIMITS.rate.min"
+                  :max="LIMITS.rate.max"
+                  :step="LIMITS.rate.step"
+                />
+              </div>
+              <input
+                v-model.number="calc.rate"
+                class="db-range"
+                type="range"
+                aria-label="Interest rate slider"
+                :min="LIMITS.rate.min"
+                :max="LIMITS.rate.max"
+                :step="LIMITS.rate.step"
+              />
+            </div>
+
+            <div class="db-field">
+              <div class="db-field__top">
+                <label for="calc-years">Tenure (years)</label>
+                <input
+                  id="calc-years"
+                  v-model.number="calc.years"
+                  class="db-exact db-exact--short"
+                  type="number"
+                  inputmode="numeric"
+                  :min="LIMITS.years.min"
+                  :max="LIMITS.years.max"
+                  :step="LIMITS.years.step"
+                />
+              </div>
+              <input
+                v-model.number="calc.years"
+                class="db-range"
+                type="range"
+                aria-label="Tenure slider"
+                :min="LIMITS.years.min"
+                :max="LIMITS.years.max"
+                :step="LIMITS.years.step"
+              />
+            </div>
+
+            <div class="db-result" aria-live="polite">
+              <span>Monthly payment</span>
+              <strong>{{ formatRupees(shownEmi) }}</strong>
+              <span>for {{ emi.months }} months</span>
+              <span>Total interest {{ formatRupees(emi.interest) }}</span>
+              <span>Total repayment {{ formatRupees(emi.total) }}</span>
+            </div>
+
+            <button type="button" class="fc-btn fc-btn--block db-calc__start" @click="startEnquiryWithEstimate">
+              Start an enquiry with these values
+            </button>
+            <p class="db-fine">An estimate only. Your lending partner sets the final rate and tenure after an eligibility check.</p>
+          </section>
+
+          <!-- Profile -->
+          <section id="profile" class="db-card" tabindex="-1" aria-labelledby="profile-title">
+            <h2 id="profile-title" class="fc-h2">Your details</h2>
+            <dl class="db-details">
+              <div><dt>Full name</dt><dd>{{ fullName }}</dd></div>
+              <div><dt>Email</dt><dd>{{ customer.email }}</dd></div>
+              <div><dt>Mobile</dt><dd>{{ customer.mobile || 'Not provided' }}</dd></div>
+              <div>
+                <dt>Password</dt>
+                <dd>
+                  <button type="button" class="fc-link" :disabled="resetSending" @click="handleChangePassword">
+                    {{ resetSending ? 'Sending code…' : 'Change password' }}
+                  </button>
+                </dd>
+              </div>
+            </dl>
+            <div v-if="resetRequestError" class="fc-alert fc-alert--error" role="alert">
               <CircleAlert :size="18" aria-hidden="true" />
               <p>{{ resetRequestError }}</p>
             </div>
-            <p class="fc-note">To change your name, email or mobile number, contact FinConnect support.</p>
+            <p class="db-fine">To change your name, email or mobile number, contact FinConnect support.</p>
           </section>
-        </template>
 
-        <footer class="db-foot">
-          <span>&copy; {{ new Date().getFullYear() }} FinConnect</span>
-          <nav aria-label="Legal and help">
-            <RouterLink to="/terms">Terms</RouterLink>
-            <RouterLink to="/privacy">Privacy</RouterLink>
-            <RouterLink to="/help">Help</RouterLink>
-          </nav>
-        </footer>
-      </main>
-    </div>
-  </div>
+          <div class="db-help">
+            <b>Need help?</b>
+            <p>Verification, passwords and locked accounts.</p>
+            <RouterLink to="/help" class="fc-link">Open the help centre →</RouterLink>
+          </div>
+        </div>
+      </div>
+    </template>
+  </CustomerShell>
 </template>
 
 <style scoped>
-.db {
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  min-height: 100vh;
+/* ---------- Sections ---------- */
+
+#home,
+#calculator,
+#profile {
+  scroll-margin-top: 92px;
 }
 
-/* ---------- Sidebar ---------- */
-
-.db-side {
-  position: sticky;
-  top: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-  height: 100vh;
-  padding: 24px 16px;
-  border-right: 1px solid var(--fc-line);
-  background: var(--fc-surface);
+#home:focus {
+  outline: none;
 }
 
-.db-side__logo {
-  display: flex;
-  padding: 0 8px;
-  border-radius: 6px;
-}
-
-.db-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.db-nav__item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 8px;
-  color: var(--fc-ink-2);
-  background: transparent;
-  font-size: 14px;
-  font-weight: 500;
-  text-align: left;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.db-nav__item:hover:not(:disabled) {
-  color: var(--fc-ink);
-  background: var(--fc-page);
-}
-
-.db-nav__item.is-active {
-  color: var(--fc-blue-deep);
-  background: var(--fc-blue-soft);
-  font-weight: 600;
-}
-
-.db-nav__item.is-active::before {
-  content: "";
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: -16px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--fc-blue);
-}
-
-.db-nav__item:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.db-side__help {
-  display: flex;
-  gap: 10px;
-  margin-top: auto;
-  padding: 14px;
-  border-radius: 12px;
-  color: var(--fc-ink-2);
-  background: var(--fc-page);
-  font-size: 14px;
-}
-
-.db-side__help svg {
-  flex: none;
-  margin-top: 2px;
-  color: var(--fc-blue);
-}
-
-.db-side__help p {
-  margin: 4px 0;
-  color: var(--fc-muted);
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.db-nav__item:focus-visible,
-.db-side__logo:focus-visible,
-.db-hero__estimate:focus-visible,
-.db-foot a:focus-visible {
+.db-side .db-card:focus {
   outline: 2px solid var(--fc-blue);
   outline-offset: 2px;
 }
 
-/* ---------- Top bar ---------- */
-
-.db-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+.db-filter button:focus-visible,
+.db-task__button:focus-visible {
+  outline: 2px solid var(--fc-blue);
+  outline-offset: 2px;
 }
 
-.db-top {
-  position: sticky;
-  top: 0;
-  z-index: 5;
+/* ---------- Greeting ---------- */
+
+.db-hero {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px clamp(16px, 3vw, 36px);
-  border-bottom: 1px solid var(--fc-line);
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(8px);
-}
-
-.db-top__title {
-  display: flex;
-  flex-direction: column;
-}
-
-.db-top__section {
-  font-family: var(--fc-display);
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.db-top__date {
-  color: var(--fc-muted);
-  font-size: 13px;
-}
-
-.db-top__user {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.db-top__name {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.25;
-}
-
-.db-top__name strong {
-  font-size: 14px;
-}
-
-.db-top__name small {
-  color: var(--fc-muted);
-  font-size: 12px;
-}
-
-.db-avatar {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  color: var(--fc-gold-light);
-  background: var(--fc-navy);
-  font-family: var(--fc-display);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-/* ---------- Content ---------- */
-
-.db-content {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 28px clamp(16px, 3vw, 36px) 40px;
-}
-
-.db-section {
-  display: flex;
-  flex-direction: column;
   gap: 20px;
-  scroll-margin-top: 88px;
-}
-
-.db-card {
-  padding: 28px;
-  border: 1px solid var(--fc-line);
-  border-radius: 16px;
-  background: var(--fc-surface);
-}
-
-/* ---------- Hero ---------- */
-
-.db-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr);
-  gap: 28px;
-  align-items: center;
-  padding: 32px;
-  border-radius: 16px;
+  padding: 30px 32px;
+  border-radius: 22px;
   color: #FFFFFF;
-  background-color: var(--fc-navy);
-  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
-  background-size: 22px 22px;
+  background: radial-gradient(120% 160% at 100% 0%, var(--fc-blue) 0%, var(--fc-navy-2) 45%, var(--fc-navy) 100%);
 }
 
-.db-hero__main {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.db-hero__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  color: #BBF7D0;
-  background: rgba(34, 197, 94, 0.16);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.db-hero__chip.is-warn {
-  color: #FDE68A;
-  background: rgba(245, 158, 11, 0.18);
-}
-
-.db-hero__title {
-  margin: 0;
+.db-hero h1 {
   font-family: var(--fc-display);
-  font-size: clamp(26px, 3vw, 34px);
+  font-size: 30px;
   font-weight: 600;
-  line-height: 1.15;
-  letter-spacing: -0.015em;
+  line-height: 1.2;
 }
 
-.db-hero__text {
-  max-width: 52ch;
-  margin: 0 0 8px;
-  color: rgba(255, 255, 255, 0.72);
+.db-hero p {
+  margin-top: 8px;
+  color: #C9D5F2;
   font-size: 15px;
-  line-height: 1.6;
 }
 
-.db-hero__primary {
+.db-hero .db-hero__cta {
+  border-color: var(--fc-gold-light);
+  border-radius: 12px;
+  color: var(--fc-navy);
+  background: var(--fc-gold-light);
+  font-weight: 700;
+}
+
+.db-hero .db-hero__cta:hover {
   border-color: var(--fc-gold);
   color: var(--fc-navy);
   background: var(--fc-gold);
 }
 
-.db-hero__primary:hover:not(:disabled) {
-  border-color: var(--fc-gold-light);
-  color: var(--fc-navy);
-  background: var(--fc-gold-light);
-}
-
-.db-hero__ghost {
-  border-color: rgba(255, 255, 255, 0.3);
-  color: #FFFFFF;
-  background: transparent;
-}
-
-.db-hero__ghost:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.5);
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.db-hero__primary:focus-visible,
-.db-hero__ghost:focus-visible {
+.db-hero .db-hero__cta:focus-visible {
   outline-color: var(--fc-gold-light);
 }
 
-.db-hero__estimate {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 22px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 14px;
-  color: #FFFFFF;
-  background: rgba(255, 255, 255, 0.06);
-  text-align: left;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
+/* ---------- Needs attention ---------- */
 
-.db-hero__estimate:hover {
-  border-color: rgba(217, 163, 35, 0.6);
-  background: rgba(255, 255, 255, 0.09);
-}
-
-.db-hero__estimate-label {
+.db-label {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: rgba(255, 255, 255, 0.72);
-  font-size: 13px;
-  font-weight: 600;
+  margin-bottom: 12px;
 }
 
-.db-hero__estimate-value {
-  color: var(--fc-gold-light);
-  font-family: var(--fc-display);
-  font-size: clamp(30px, 3.4vw, 40px);
-  font-weight: 600;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
+.db-count {
+  padding: 2px 9px;
+  border-radius: 999px;
+  color: var(--fc-amber-ink);
+  background: var(--fc-amber-soft);
+  font-size: 12px;
+  font-weight: 700;
 }
 
-.db-hero__estimate-value small {
-  margin-left: 4px;
-  color: rgba(255, 255, 255, 0.6);
-  font-family: var(--fc-text);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.db-hero__estimate-meta {
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 13px;
-}
-
-/* ---------- Stats ---------- */
-
-.db-stats {
+.db-todo {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 16px;
-}
-
-.db-stat {
-  display: flex;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
-  padding: 20px;
-  border: 1px solid var(--fc-line);
-  border-radius: 14px;
-  background: var(--fc-surface);
 }
 
-.db-stat__icon {
+.db-todo > :only-child {
+  grid-column: 1 / -1;
+}
+
+.db-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid #FCD98A;
+  border-radius: 16px;
+  background: #FFFBEB;
+}
+
+.db-task__icon {
   display: grid;
   flex: none;
   place-items: center;
   width: 42px;
   height: 42px;
-  border-radius: 10px;
-  color: var(--c);
-  background: var(--s);
+  border-radius: 12px;
+  color: var(--fc-amber-ink);
+  background: var(--fc-amber-soft);
 }
 
-.db-stat__value {
-  margin: 2px 0;
+.db-task h3 {
   font-family: var(--fc-display);
-  font-size: 22px;
+  font-size: 16px;
   font-weight: 600;
 }
 
-/* ---------- Empty state ---------- */
+.db-task p {
+  margin-top: 4px;
+  color: var(--fc-amber-ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.db-task__button {
+  min-height: 40px;
+  margin-top: 12px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 9px;
+  color: #FFFFFF;
+  background: var(--fc-amber-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------- Columns ---------- */
+
+.db-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  align-items: start;
+  gap: 22px;
+}
+
+.db-enquiries,
+.db-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.db-enquiries {
+  gap: 14px;
+}
+
+.db-side {
+  gap: 16px;
+}
+
+.db-enquiries__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.db-filter {
+  display: flex;
+  padding: 3px;
+  border-radius: 11px;
+  background: #E9EBF0;
+}
+
+.db-filter button {
+  min-height: 36px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 9px;
+  color: var(--fc-muted);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.db-filter button.is-on {
+  color: var(--fc-ink);
+  background: var(--fc-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.db-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--fc-muted);
+  font-size: 14px;
+}
+
+/* ---------- New customer ---------- */
 
 .db-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 28px 16px;
-  border: 1px dashed var(--fc-field-line);
-  border-radius: 12px;
+  gap: 24px;
+  padding: 34px 24px;
   text-align: center;
 }
 
-.db-empty__icon {
+.db-empty h2 {
+  font-family: var(--fc-display);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.db-how {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.db-how li {
+  padding: 18px;
+  border-radius: 14px;
+  color: var(--fc-ink-2);
+  background: var(--fc-page);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.db-how b {
+  display: block;
+  color: var(--fc-ink);
+}
+
+.db-how em {
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
-  margin-bottom: 4px;
+  width: 30px;
+  height: 30px;
+  margin: 0 auto 10px;
   border-radius: 50%;
-  color: var(--fc-blue);
-  background: var(--fc-blue-soft);
-}
-
-.db-empty p {
-  max-width: 44ch;
-  margin: 0 0 8px;
-  color: var(--fc-muted);
-  font-size: 14px;
-}
-
-.db-enquiries__heading,
-.db-enquiry-card__top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.db-enquiries__heading .fc-note { margin: 4px 0 0; }
-
-.db-kpis {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 20px;
-}
-
-.db-kpi {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 10px;
-  padding: 18px 20px;
-  border: 1px solid var(--fc-line);
-  border-radius: 14px;
-  background: var(--fc-surface);
-}
-
-.db-kpi span { color: var(--fc-muted); font-size: 14px; }
-.db-kpi strong { color: var(--fc-ink); font-family: var(--fc-display); font-size: clamp(18px, 1.8vw, 24px); font-weight: 600; overflow-wrap: anywhere; }
-
-.db-attention {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 20px;
-  border: 1px solid var(--fc-orange-line);
-  border-radius: 14px;
-  color: var(--fc-orange-ink);
-  background: var(--fc-orange-tint);
-}
-
-.db-attention strong { font-family: var(--fc-display); font-size: 19px; }
-.db-attention p { margin: 7px 0 0; line-height: 1.5; }
-.db-attention small { display: block; margin-top: 4px; }
-
-.db-enquiry-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 20px;
-  border: 1px solid var(--fc-line);
-  border-radius: 14px;
-  background: var(--fc-surface);
-}
-
-.db-enquiry-card h3 { margin: 0; font-family: var(--fc-display); font-size: 18px; }
-.db-enquiry-card__top p,
-.db-enquiry-card__step { margin: 4px 0 0; color: var(--fc-muted); font-size: 14px; }
-.db-status { flex: none; padding: 5px 11px; border-radius: 999px; color: var(--fc-blue-deep); background: var(--fc-blue-soft); font-size: 13px; font-weight: 600; }
-.db-status.is-draft { color: var(--fc-amber-ink); background: var(--fc-amber-soft); }
-.db-enquiry-card__actions { align-self: flex-start; margin-top: 0; }
-
-.db-stage-track { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
-.db-stage-track > div { min-width: 0; }
-.db-stage-track span { display: block; height: 6px; border-radius: 99px; background: var(--fc-line); }
-.db-stage-track .is-done span { background: var(--fc-green); }
-.db-stage-track .is-current span { background: var(--fc-blue); }
-.db-stage-track small { display: block; margin-top: 6px; color: var(--fc-muted); font-size: 12px; }
-.db-stage-track .is-current small { color: var(--fc-blue-deep); font-weight: 600; }
-
-/* ---------- Products ---------- */
-
-.db-products {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 12px;
-}
-
-.db-product {
-  gap: 6px;
-}
-
-.db-product__icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  margin-bottom: 4px;
-  border-radius: 9px;
-  color: var(--c);
-  background: var(--s);
+  color: #FFFFFF;
+  background: var(--fc-blue);
+  font-style: normal;
+  font-weight: 700;
 }
 
 /* ---------- Calculator ---------- */
 
-.db-calc {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(280px, 1fr);
-  gap: 24px;
-  align-items: stretch;
-}
-
-.db-calc__inputs {
+.db-field {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--fc-muted);
+  font-size: 13px;
 }
 
-.db-calc__readout {
+.db-field__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.db-field__top b {
+  display: block;
   color: var(--fc-ink);
-  font-family: var(--fc-display);
-  font-size: 15px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+
+.db-exact {
+  width: 130px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--fc-field-line);
+  border-radius: 8px;
+  color: var(--fc-ink);
+  font-size: 16px;
+  text-align: right;
+}
+
+.db-exact--short {
+  width: 86px;
 }
 
 .db-range {
@@ -1239,101 +863,66 @@ onBeforeUnmount(() => {
 .db-result {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 24px;
-  border: 1px solid var(--fc-blue-line);
+  gap: 2px;
+  margin-top: 16px;
+  padding: 16px;
   border-radius: 14px;
-  background: var(--fc-blue-tint);
+  color: #C9D5F2;
+  background: var(--fc-navy);
+  font-size: 12px;
 }
 
-.db-result__label {
-  color: var(--fc-blue-deep);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.db-result__value {
-  margin: 0;
+.db-result strong {
+  color: var(--fc-gold-light);
   font-family: var(--fc-display);
-  font-size: clamp(32px, 4vw, 42px);
+  font-size: 30px;
   font-weight: 600;
-  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 
-.db-result__meta {
+.db-calc__start {
+  margin-top: 12px;
+  padding: 0 12px;
+  font-size: 14px;
+  white-space: normal;
+}
+
+.db-fine {
+  margin-top: 10px;
   color: var(--fc-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ---------- Details and help ---------- */
+
+.db-details {
+  margin: 8px 0 0;
+}
+
+.db-details div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--fc-line-soft);
   font-size: 13px;
 }
 
-.db-bar {
-  height: 10px;
-  margin: 16px 0 8px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: #F59E0B;
-}
-
-.db-bar span {
-  display: block;
-  height: 100%;
-  background: var(--fc-blue);
-  transition: width 0.3s ease;
-}
-
-.db-result__rows {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-}
-
-.db-result__rows div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--fc-blue-line);
-  font-size: 14px;
-}
-
-.db-result__rows div:last-child {
-  border-bottom: 0;
-}
-
-.db-result__rows dt {
-  display: flex;
-  align-items: center;
-  color: var(--fc-ink-2);
-}
-
-.db-result__rows dd {
-  margin: 0;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.db-result__rows .is-total dt,
-.db-result__rows .is-total dd {
-  color: var(--fc-ink);
-  font-weight: 700;
-}
-
-.db-key {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 8px;
-  border-radius: 2px;
-}
-
-.db-key--principal { background: var(--fc-blue); }
-.db-key--interest { background: #F59E0B; }
-
-.db-row-label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.db-details dt {
   color: var(--fc-muted);
+}
+
+.db-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  text-align: right;
+}
+
+.db-side .fc-alert {
+  margin-top: 12px;
 }
 
 /* ---------- Loading skeleton ---------- */
@@ -1344,143 +933,81 @@ onBeforeUnmount(() => {
   gap: 16px;
 }
 
-.db-skeleton__hero,
-.db-skeleton__row div {
-  border-radius: 16px;
+.db-skeleton div {
+  border-radius: 18px;
   background: linear-gradient(90deg, #E9ECF1 0%, #F3F5F8 50%, #E9ECF1 100%);
   background-size: 200% 100%;
   animation: db-shimmer 1.2s linear infinite;
 }
 
 .db-skeleton__hero {
-  height: 220px;
+  height: 130px;
 }
 
-.db-skeleton__row {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-}
-
-.db-skeleton__row div {
-  height: 110px;
+.db-skeleton__block {
+  height: 320px;
 }
 
 @keyframes db-shimmer {
   to { background-position: -200% 0; }
 }
 
-/* ---------- Footer ---------- */
-
-.db-foot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 8px;
-  color: var(--fc-muted);
-  font-size: 13px;
-}
-
-.db-foot nav {
-  display: flex;
-  gap: 18px;
-}
-
-.db-foot a {
-  color: var(--fc-muted);
-}
-
-.db-foot a:hover {
-  color: var(--fc-blue);
-}
-
 /* ---------- Responsive ---------- */
 
-@media (max-width: 1100px) {
-  .db-hero,
-  .db-calc {
+@media (max-width: 960px) {
+  .db-cols {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (max-width: 900px) {
-  .db {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 640px) {
+  .db-hero {
+    padding: 22px 20px;
+    border-radius: 18px;
   }
 
-  .db-side {
-    position: static;
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-    height: auto;
-    padding: 10px 12px;
-    overflow-x: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--fc-line);
+  .db-hero h1 {
+    font-size: 24px;
   }
 
-  .db-nav {
-    flex-direction: row;
-  }
-
-  .db-nav__item {
-    white-space: nowrap;
-  }
-
-  .db-nav__item.is-active::before,
-  .db-side__help {
-    display: none;
-  }
-
-  .db-top__name {
-    display: none;
-  }
-}
-
-@media (max-width: 600px) {
-  .db-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .db-kpi { padding: 14px; }
-  .db-kpi strong { font-size: 18px; }
-  .db-side__logo,
-  .db-nav__item span,
-  .db-hide-xs,
-  .db-top__date {
-    display: none;
-  }
-
-  .db-nav {
+  .db-hero__cta {
     width: 100%;
-    justify-content: space-between;
   }
 
-  .db-hero,
-  .db-card {
-    padding: 20px;
+  /* Swipe through the items instead of pushing the enquiries far down. */
+  .db-todo {
+    grid-template-columns: none;
+    grid-auto-columns: 86%;
+    grid-auto-flow: column;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
   }
 
-  .db-skeleton__row {
-    grid-template-columns: 1fr;
+  .db-todo:has(> :only-child) {
+    grid-auto-columns: 100%;
   }
 
-  .db-attention,
-  .db-enquiries__heading,
-  .db-enquiry-card__top { align-items: stretch; flex-direction: column; }
+  .db-task {
+    scroll-snap-align: start;
+  }
 
-  .db-stage-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .db-stage-track small { font-size: 11px; }
+  .db-filter {
+    width: 100%;
+  }
+
+  .db-filter button {
+    flex: 1;
+    padding: 0 4px;
+  }
+
+  .db-how {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .db-nav__item,
-  .db-hero__estimate,
-  .db-bar span {
-    transition: none;
-  }
-
-  .db-skeleton__hero,
-  .db-skeleton__row div {
+  .db-skeleton div {
     animation: none;
   }
 }

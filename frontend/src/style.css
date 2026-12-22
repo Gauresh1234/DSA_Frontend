@@ -1220,3 +1220,20 @@
     }
   }
 }
+
+/* White panel and help box used by the dashboard and the enquiry details page. */
+.db-card {
+  padding: 20px;
+  border: 1px solid var(--fc-line);
+  border-radius: 18px;
+  background: var(--fc-surface);
+}
+
+.db-help {
+  padding: 18px 20px;
+  border-radius: 18px;
+  color: var(--fc-blue-deep);
+  background: var(--fc-blue-soft);
+  font-size: 13px;
+  line-height: 1.55;
+}

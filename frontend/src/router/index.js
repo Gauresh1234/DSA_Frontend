@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { createCustomerAuthGuard } from './guards'
+import { getDashboardScrollTarget, rememberDashboardScroll } from '../services/dashboardSnapshot'
 
 const routes = [
   {
@@ -80,11 +81,12 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 
-  scrollBehavior() {
-    return { top: 0 }
-  },
+  scrollBehavior: getDashboardScrollTarget,
 })
 
 router.beforeEach(createCustomerAuthGuard())
+router.beforeEach((to, from) => {
+  if (from.name === 'CustomerDashboard' && to.name !== from.name) rememberDashboardScroll(window.scrollY)
+})
 
 export default router

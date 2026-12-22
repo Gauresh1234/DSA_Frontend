@@ -1,6 +1,6 @@
 <script setup>
-import { ref, reactive, computed, watch, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   Check,
   CircleAlert,
@@ -9,6 +9,7 @@ import {
   LogOut,
 } from '@lucide/vue'
 
+import ConfirmLeaveDialog from '@/components/ConfirmLeaveDialog.vue'
 import PortalLayout from '@/components/PortalLayout.vue'
 import { PORTAL_CONSENT } from '@/config/consent'
 import {
@@ -30,7 +31,11 @@ import {
   getApiErrorMessage,
   getCurrentCustomer,
 } from '@/services/api'
+import { formatAmountInWords } from '@/services/amountInWords'
+import { clearDashboardSnapshot } from '@/services/dashboardSnapshot'
+import { applyPrefill, describePrefill, loadEnquiryPrefill } from '@/services/enquiryPrefill'
 import { logoutCustomerSession } from '@/services/session'
+import { hasChangedAnswers } from '@/services/unsavedAnswers'
 
 const route = useRoute()
 const router = useRouter()
@@ -50,6 +55,8 @@ const customer = ref(null)
 const errorMessage = ref('')
 const logoutError = ref('')
 const submittedEnquiry = ref(null)
+const prefilledNote = ref('')
+const leaveDialogOpen = ref(false)
 
 const form = reactive({
   loan_type: LOAN_TYPES[0],
@@ -77,6 +84,45 @@ const fieldErrors = reactive({
   preferred_contact_time: '',
   consentAccepted: '',
 })
+
+/* What the form held before the customer typed anything. */
+let startAnswers = {}
+let resolveLeave = null
+
+async function prefillFromLastEnquiry() {
+  if (!customer.value) return
+  const filled = applyPrefill(form, await loadEnquiryPrefill())
+  for (const key of filled) startAnswers[key] = form[key]
+  prefilledNote.value = describePrefill(filled)
+}
+
+function hasUnsavedAnswers() {
+  return !submittedEnquiry.value && hasChangedAnswers(form, startAnswers)
+}
+
+function askToLeave() {
+  resolveLeave?.(false)
+  leaveDialogOpen.value = true
+  return new Promise(resolve => {
+    resolveLeave = resolve
+  })
+}
+
+function answerLeave(leave) {
+  leaveDialogOpen.value = false
+  resolveLeave?.(leave)
+  resolveLeave = null
+}
+
+/* A redirect to Login means the session has ended, so there is nothing to keep them for. */
+onBeforeRouteLeave(to => (to.name === 'Login' || !hasUnsavedAnswers() ? true : askToLeave()))
+
+/* Reload or closing the tab: the browser shows its own warning. */
+function warnBeforeUnload(event) {
+  if (!hasUnsavedAnswers()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
 
 const availablePurposes = computed(() => getPurposesForLoanType(form.loan_type))
 
@@ -307,6 +353,8 @@ async function handleSubmit() {
 
   try {
     submittedEnquiry.value = await createEnquiry(payload)
+    // The remembered dashboard list is now out of date.
+    clearDashboardSnapshot()
   } catch (error) {
     errorMessage.value = getApiErrorMessage(
       error,
@@ -335,10 +383,15 @@ function startAnotherEnquiry() {
   Object.keys(fieldErrors).forEach(key => {
     fieldErrors[key] = ''
   })
+  startAnswers = { ...form }
+  prefilledNote.value = ''
+  prefillFromLastEnquiry()
 }
 
 async function handleLogout() {
   if (loggingOut.value) return
+  // Ask before ending the session; afterwards there is nothing to come back to.
+  if (hasUnsavedAnswers() && !(await askToLeave())) return
   loggingOut.value = true
   logoutError.value = ''
 
@@ -354,7 +407,13 @@ async function handleLogout() {
 
 onMounted(() => {
   applyCalculatorQuery()
-  loadCustomerProfile()
+  startAnswers = { ...form }
+  window.addEventListener('beforeunload', warnBeforeUnload)
+  loadCustomerProfile().then(prefillFromLastEnquiry)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', warnBeforeUnload)
 })
 </script>
 
@@ -525,7 +584,10 @@ onMounted(() => {
                 @input="clearFieldError('amount')"
               />
               <p id="loan-amount-hint" class="fc-hint">
-                <template v-if="Number(form.amount) > 0">{{ formatRupees(form.amount) }} in rupees</template>
+                <template v-if="Number(form.amount) > 0">
+                  <strong class="fc-strong">{{ formatAmountInWords(form.amount) }}</strong>
+                  <template v-if="Number(form.amount) >= 1000"> ({{ formatRupees(form.amount) }})</template>
+                </template>
                 <template v-else>Enter the required loan amount in rupees (₹).</template>
               </p>
               <p v-if="fieldErrors.amount" id="loan-amount-error" class="fc-error">
@@ -585,6 +647,10 @@ onMounted(() => {
               </div>
             </div>
           </div>
+
+          <p v-if="prefilledNote" class="fc-note" role="status">
+            {{ prefilledNote }} filled in from your last enquiry. Please check before you continue.
+          </p>
 
           <div class="fc-grid-2">
             <div class="fc-field">
@@ -800,6 +866,8 @@ onMounted(() => {
           </div>
         </form>
       </template>
+
+      <ConfirmLeaveDialog :open="leaveDialogOpen" @stay="answerLeave(false)" @leave="answerLeave(true)" />
     </div>
   </PortalLayout>
 </template>

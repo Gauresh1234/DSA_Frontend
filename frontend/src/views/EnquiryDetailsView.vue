@@ -5,18 +5,19 @@ import {
   CircleAlert,
   Info,
   LoaderCircle,
-  LogOut,
   RotateCw,
 } from '@lucide/vue'
 
-import PortalLayout from '@/components/PortalLayout.vue'
+import CustomerShell from '@/components/dashboard/CustomerShell.vue'
+import StageTracker from '@/components/dashboard/StageTracker.vue'
+import { getLoanTypeVisual } from '@/components/dashboard/loanTypeVisuals'
 import {
   getApiErrorMessage,
   getCurrentCustomer,
   getEnquiry,
 } from '@/services/api'
+import { formatLoanAmount, getNextStepText } from '@/services/dashboardSummary'
 import {
-  ENQUIRY_TRACKER_STAGES,
   getStageBadgeVariant,
   getStageLabel,
   getStageTrackerIndex,
@@ -81,16 +82,20 @@ function formatTenure(months) {
   return `${totalMonths} months`
 }
 
-const fullName = computed(() => {
-  if (!customer.value) return ''
-  return `${customer.value.firstName || ''} ${customer.value.lastName || ''}`.trim() || customer.value.email || ''
-})
-
 const referenceLabel = computed(() => enquiry.value?.reference || enquiry.value?.id || '')
 const stageLabel = computed(() => getStageLabel(enquiry.value))
-const trackerIndex = computed(() => getStageTrackerIndex(enquiry.value?.stage))
+const visual = computed(() => getLoanTypeVisual(enquiry.value?.loan_type))
 const isOutcome = computed(() => isOutcomeStage(enquiry.value?.stage))
 const stageChipClass = computed(() => `fc-chip--${getStageBadgeVariant(enquiry.value)}`)
+const nextStepText = computed(() => {
+  const item = enquiry.value
+  if (!item) return ''
+  // A stage this portal does not know yet has no line of its own.
+  if (!item.action_needed && !isOutcome.value && getStageTrackerIndex(item.stage) < 0) {
+    return 'Our team will update the stage here.'
+  }
+  return getNextStepText(item)
+})
 
 const summaryRows = computed(() => {
   const item = enquiry.value
@@ -158,125 +163,137 @@ async function handleLogout() {
   }
 }
 
+function goToSection(id) {
+  if (id === 'new') {
+    router.push({ name: 'NewEnquiry' })
+    return
+  }
+  router.push({ name: 'CustomerDashboard', hash: `#${id}` })
+}
+
 onMounted(loadDetails)
 </script>
 
 <template>
-  <PortalLayout context="Enquiry summary" home-to="/dashboard">
-    <template #actions>
-      <span v-if="fullName" class="fc-header__who">{{ fullName }}</span>
-      <RouterLink to="/dashboard" class="fc-btn fc-btn--secondary">My enquiries</RouterLink>
-      <button type="button" class="fc-btn fc-btn--secondary" :disabled="loggingOut" @click="handleLogout">
-        <LoaderCircle v-if="loggingOut" class="fc-spin" :size="16" aria-hidden="true" />
-        <LogOut v-else :size="16" aria-hidden="true" />
-        {{ loggingOut ? 'Logging out…' : 'Log out' }}
-      </button>
-    </template>
+  <CustomerShell :customer="customer" :logging-out="loggingOut" @navigate="goToSection" @logout="handleLogout">
+    <RouterLink to="/dashboard" class="fc-link dt-back">&larr; Back to my enquiries</RouterLink>
 
-    <div class="enquiry-detail">
-      <RouterLink to="/dashboard" class="fc-link enquiry-back">&larr; Back to my enquiries</RouterLink>
+    <div v-if="logoutError" class="fc-alert fc-alert--error" role="alert">
+      <CircleAlert :size="18" aria-hidden="true" />
+      <p>{{ logoutError }}</p>
+    </div>
 
-      <div v-if="logoutError" class="fc-alert fc-alert--error" role="alert">
+    <div v-if="loading" class="db-card fc-row-wrap" role="status">
+      <LoaderCircle class="fc-spin" :size="18" aria-hidden="true" />
+      <span>Loading enquiry details…</span>
+    </div>
+
+    <div v-else-if="loadError" class="db-card fc-stack-s" role="alert">
+      <div class="fc-alert fc-alert--error">
         <CircleAlert :size="18" aria-hidden="true" />
-        <p>{{ logoutError }}</p>
+        <p>{{ loadError }}</p>
       </div>
-
-      <div v-if="loading" class="fc-card fc-row-wrap" role="status">
-        <LoaderCircle class="fc-spin" :size="18" aria-hidden="true" />
-        <span>Loading enquiry details…</span>
+      <div>
+        <button type="button" class="fc-btn" @click="loadDetails">
+          <RotateCw :size="16" aria-hidden="true" />
+          Try again
+        </button>
       </div>
+    </div>
 
-      <div v-else-if="loadError" class="fc-stack-s" role="alert">
-        <div class="fc-alert fc-alert--error">
-          <CircleAlert :size="18" aria-hidden="true" />
-          <p>{{ loadError }}</p>
-        </div>
-        <div>
-          <button type="button" class="fc-btn" @click="loadDetails">
-            <RotateCw :size="16" aria-hidden="true" />
-            Try again
-          </button>
-        </div>
-      </div>
-
-      <template v-else-if="enquiry">
-        <div class="enquiry-detail__heading">
-          <div>
-            <h1 class="fc-h1">{{ enquiry.loan_type }} · {{ formatRupees(enquiry.amount) }}</h1>
-            <p class="fc-note">
-              {{ referenceLabel }} · started {{ formatDate(enquiry.created) }} · updated {{ formatDate(enquiry.updated) }}
-            </p>
-          </div>
-          <div class="fc-row-wrap">
-            <span v-if="enquiry.action_needed" class="fc-chip fc-chip--wait">Action needed</span>
-            <span class="fc-chip" :class="stageChipClass">{{ stageLabel }}</span>
-          </div>
-        </div>
-
-        <div v-if="!isOutcome" class="detail-progress" aria-label="Enquiry stage">
-          <div
-            v-for="(stage, index) in ENQUIRY_TRACKER_STAGES"
-            :key="stage.key"
-            :class="{
-              'is-done': index < trackerIndex,
-              'is-current': index === trackerIndex,
-            }"
-          >
-            <span></span>
-            <small>{{ stage.label }}</small>
-          </div>
-        </div>
-
-        <div v-else class="fc-card" role="status">
-          <strong>{{ stageLabel }}</strong>
-          <p class="fc-note" style="margin-top: 4px">
-            This enquiry is no longer active. Contact our team if you would like to discuss a fresh request.
-          </p>
-        </div>
-
-        <div v-if="enquiry.action_needed" class="fc-alert fc-alert--info" role="status">
-          <Info :size="18" aria-hidden="true" />
-          <div>
-            <p class="fc-alert__title">Action needed on your enquiry</p>
-            <p>Our team needs additional details or documents to move this enquiry forward and will contact you directly.</p>
-          </div>
-        </div>
-
-        <section class="detail-section" aria-labelledby="summary-title">
-          <div>
-            <h2 id="summary-title" class="fc-h2">Enquiry summary</h2>
-            <p class="fc-note">Submitted enquiries are read-only in this portal.</p>
-          </div>
-
-          <div class="fc-list">
-            <div v-for="row in summaryRows" :key="row.label" class="fc-row">
-              <span class="fc-row__label">{{ row.label }}</span>
-              <span class="fc-row__value">{{ row.value }}</span>
+    <div v-else-if="enquiry" class="dt-cols">
+      <div class="dt-main">
+        <section class="db-card" aria-labelledby="enquiry-title">
+          <div class="dt-head" :style="{ '--c': visual.color, '--s': visual.soft }">
+            <span class="dt-icon"><component :is="visual.icon" :size="22" aria-hidden="true" /></span>
+            <div>
+              <h1 id="enquiry-title" class="dt-title">
+                <span>{{ enquiry.loan_type }}</span>
+                {{ formatLoanAmount(enquiry.amount) }}
+              </h1>
+              <p class="dt-meta">
+                {{ referenceLabel }} · started {{ formatDate(enquiry.created) }} · updated {{ formatDate(enquiry.updated) }}
+              </p>
+            </div>
+            <div class="dt-chips">
+              <span v-if="enquiry.action_needed" class="fc-chip fc-chip--wait">Action needed</span>
+              <span class="fc-chip" :class="stageChipClass">{{ stageLabel }}</span>
             </div>
           </div>
+
+          <StageTracker v-if="!isOutcome" :stage="enquiry.stage" />
+
+          <div v-if="enquiry.action_needed" class="dt-next dt-next--waiting" role="status">
+            <Info :size="18" aria-hidden="true" />
+            <p>
+              <b>Action needed on your enquiry.</b>
+              We need additional details or documents to move it forward. {{ nextStepText }}
+            </p>
+          </div>
+          <div v-else class="dt-next" role="status">
+            <p>
+              <b v-if="!isOutcome && enquiry.stage !== 'disbursed'">What happens next:</b>
+              {{ nextStepText }}
+              <template v-if="isOutcome">Contact our team if you would like to discuss a fresh request.</template>
+            </p>
+          </div>
         </section>
-      </template>
+
+        <section class="db-card" aria-labelledby="summary-title">
+          <h2 id="summary-title" class="fc-h2">Enquiry summary</h2>
+          <p class="fc-note dt-readonly">Submitted enquiries are read-only in this portal.</p>
+          <dl class="dt-rows">
+            <div v-for="row in summaryRows" :key="row.label">
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.value }}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+
+      <aside class="dt-side">
+        <div class="db-card fc-stack-xs">
+          <h2 class="fc-h2">Looking for another loan?</h2>
+          <p class="fc-note">Start a new enquiry in three short steps.</p>
+          <button type="button" class="fc-btn fc-btn--block" @click="goToSection('new')">+ New enquiry</button>
+        </div>
+        <div class="db-help">
+          <b>Need help?</b>
+          <p>Verification, passwords and locked accounts.</p>
+          <RouterLink to="/help" class="fc-link">Open the help centre →</RouterLink>
+        </div>
+      </aside>
     </div>
-  </PortalLayout>
+  </CustomerShell>
 </template>
 
 <style scoped>
-.enquiry-detail { display: flex; flex-direction: column; gap: 20px; }
-.enquiry-back { align-self: flex-start; text-decoration: none; font-size: 14px; }
-.enquiry-detail__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.enquiry-detail__heading .fc-h1 { margin-bottom: 6px; }
-.detail-progress { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
-.detail-progress span { display: block; height: 6px; border-radius: 99px; background: var(--fc-line); }
-.detail-progress .is-done span { background: var(--fc-green); }
-.detail-progress .is-current span { background: var(--fc-blue); }
-.detail-progress small { display: block; margin-top: 6px; color: var(--fc-muted); font-size: 12px; }
-.detail-progress .is-current small { color: var(--fc-blue-deep); font-weight: 600; }
-.detail-section { display: flex; flex-direction: column; gap: 10px; }
-.detail-section h2 { margin-bottom: 4px; }
-.detail-section .fc-note { margin: 0; }
-@media (max-width: 600px) {
-  .enquiry-detail__heading { flex-direction: column; }
-  .detail-progress { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .detail-progress small { font-size: 11px; }
+.dt-back { align-self: flex-start; text-decoration: none; font-size: 14px; }
+.dt-cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; gap: 22px; }
+.dt-main, .dt-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.dt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.dt-icon { display: grid; flex: none; place-items: center; width: 46px; height: 46px; border-radius: 13px; color: var(--c); background: var(--s); }
+.dt-title { font-family: var(--fc-display); font-size: 26px; font-weight: 600; line-height: 1.25; }
+.dt-title span { display: block; color: var(--fc-muted); font-family: var(--fc-body, inherit); font-size: 13px; font-weight: 400; }
+.dt-meta { color: var(--fc-muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.dt-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.dt-next { display: flex; align-items: flex-start; gap: 10px; margin-top: 18px; padding: 13px 16px; border-radius: 12px; color: var(--fc-ink-2); background: var(--fc-page); font-size: 14px; line-height: 1.55; }
+.dt-next b { color: var(--fc-ink); }
+.dt-next--waiting { color: var(--fc-amber-ink); background: var(--fc-amber-soft); }
+.dt-next--waiting b { color: var(--fc-amber-ink); }
+.dt-next svg { flex: none; margin-top: 2px; }
+.dt-readonly { margin: 2px 0 0; }
+.dt-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; margin: 8px 0 0; }
+.dt-rows div { padding: 11px 0; border-bottom: 1px solid var(--fc-line-soft); }
+.dt-rows dt { color: var(--fc-muted); font-size: 12px; }
+.dt-rows dd { margin: 2px 0 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+@media (max-width: 960px) {
+  .dt-cols { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .dt-icon { display: none; }
+  .dt-title { font-size: 22px; }
+  .dt-chips { width: 100%; margin-left: 0; }
+  .dt-rows { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

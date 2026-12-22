@@ -18,6 +18,7 @@ import {
   isValidLoanPurpose,
 } from '../src/config/loanCatalog.js'
 import { createMockAdapter } from '../src/services/adapters/mockAdapter.js'
+import { formatAmountInWords } from '../src/services/amountInWords.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const srcDir = path.resolve(__dirname, '../src')
@@ -208,6 +209,8 @@ test('EnquiryWizardView is a 3-step in-memory wizard without drafts, autosave, p
     }),
     methods: {
       formatRupees: val => `₹${val}`,
+      formatAmountInWords,
+      answerLeave: () => {},
       jumpToStep: () => {},
       goNext: () => {},
       goBack: () => {},
@@ -221,6 +224,7 @@ test('EnquiryWizardView is a 3-step in-memory wizard without drafts, autosave, p
 
   const html = await renderToString(createSSRApp(WizardStepOne))
   assert.match(html, /Step 1 of 3/)
+  assert.match(html, /₹50 lakh/)
   assert.doesNotMatch(html, /of 10/)
   assert.match(html, /Home Loan/)
   assert.match(html, /Plot \+ Construction/)

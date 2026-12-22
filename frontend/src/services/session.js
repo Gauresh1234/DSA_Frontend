@@ -1,4 +1,5 @@
 import { clearCustomerSessionCache, logoutCustomer } from './api.js'
+import { clearDashboardSnapshot } from './dashboardSnapshot.js'
 
 export const ENQUIRY_DRAFT_STORAGE_KEY = 'finconnect-enquiry-draft'
 export const REGISTRATION_EMAIL_STORAGE_KEY = 'finconnect-registration-email'
@@ -12,6 +13,8 @@ function getStorage(kind) {
 }
 
 export function clearCustomerStorage() {
+  clearDashboardSnapshot()
+
   try {
     getStorage('localStorage')?.removeItem(ENQUIRY_DRAFT_STORAGE_KEY)
   } catch {

@@ -20,6 +20,7 @@ import {
   verifyPasswordResetOtp,
   resetPassword,
 } from '@/services/api'
+import { takePasswordResetHandoff } from '@/services/passwordResetHandoff'
 import { validatePasswordStrength } from '@/services/passwordValidation'
 
 const router = useRouter()
@@ -34,14 +35,18 @@ const steps = [
   { key: 'password', title: 'Choose a new password' },
 ]
 
+// Set when a signed-in customer arrives from the dashboard with a code already sent.
+const handoff = takePasswordResetHandoff()
+const signedIn = Boolean(handoff)
+
 // 'email' -> 'otp' -> 'password' -> 'done'
-const step = ref('email')
+const step = ref(handoff ? 'otp' : 'email')
 
 const emailInput = ref(null)
 const otpInput = ref(null)
 const passwordInput = ref(null)
 
-const email = ref('')
+const email = ref(handoff?.email ?? '')
 const otp = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
@@ -50,11 +55,11 @@ const showConfirmPassword = ref(false)
 
 const loading = ref(false)
 const resending = ref(false)
-const resendSeconds = ref(0)
+const resendSeconds = ref(handoff ? RESEND_COOLDOWN_SECONDS : 0)
 const shaking = ref(false)
 
 const errorMessage = ref('')
-const infoMessage = ref('')
+const infoMessage = ref(handoff?.message ?? '')
 const successMessage = ref('')
 
 const fieldErrors = reactive({
@@ -80,7 +85,7 @@ const journey = computed(() => [
   })),
   {
     key: 'login',
-    label: 'Log in again',
+    label: signedIn ? 'Back to your dashboard' : 'Log in again',
     state: step.value === 'done' ? 'current' : 'upcoming',
   },
 ])
@@ -392,7 +397,7 @@ async function handleResetPassword() {
       response.message || 'Password changed successfully. Please log in using your new password.'
     step.value = 'done'
 
-    redirectTimer = setTimeout(goToLogin, REDIRECT_DELAY_MS)
+    redirectTimer = setTimeout(finish, REDIRECT_DELAY_MS)
   } catch (error) {
     const status = error.response?.status
 
@@ -426,14 +431,20 @@ async function changeEmail() {
   await focusField(emailInput)
 }
 
-function goToLogin() {
+// Signed-in customers go to the dashboard; if the reset ended their session, its guard asks them to log in.
+function finish() {
   clearTimeout(redirectTimer)
   redirectTimer = null
-  router.replace({ name: 'Login' })
+  router.replace({ name: signedIn ? 'CustomerDashboard' : 'Login' })
 }
 
 onMounted(() => {
-  emailInput.value?.focus()
+  if (signedIn) {
+    startResendCooldown()
+    otpInput.value?.focus()
+  } else {
+    emailInput.value?.focus()
+  }
 })
 
 onBeforeUnmount(() => {
@@ -449,8 +460,11 @@ onBeforeUnmount(() => {
     card-width="520px"
   >
     <template #actions>
-      <span class="fc-header__who">Remembered it?</span>
-      <RouterLink to="/login" class="fc-btn fc-btn--secondary">Log in</RouterLink>
+      <RouterLink v-if="signedIn" to="/dashboard" class="fc-btn fc-btn--secondary">Back to my dashboard</RouterLink>
+      <template v-else>
+        <span class="fc-header__who">Remembered it?</span>
+        <RouterLink to="/login" class="fc-btn fc-btn--secondary">Log in</RouterLink>
+      </template>
     </template>
 
     <template #panel>
@@ -498,7 +512,7 @@ onBeforeUnmount(() => {
           <template v-else-if="step === 'password'">
             Use at least 12 characters with at least three of uppercase, lowercase, numbers and symbols, without repeating patterns.
           </template>
-          <template v-else>You can now log in with your new password.</template>
+          <template v-else>{{ signedIn ? 'Use your new password the next time you log in.' : 'You can now log in with your new password.' }}</template>
         </p>
       </div>
 
@@ -708,9 +722,9 @@ onBeforeUnmount(() => {
         <p class="fc-row-wrap fc-strong" style="margin: 0; color: var(--fc-green-ink)">
           <CircleCheck :size="20" aria-hidden="true" />{{ successMessage }}
         </p>
-        <p class="fc-note">Opening the login page&hellip;</p>
+        <p class="fc-note">{{ signedIn ? 'Opening your dashboard…' : 'Opening the login page…' }}</p>
         <div>
-          <button type="button" class="fc-btn" @click="goToLogin">Log in now</button>
+          <button type="button" class="fc-btn" @click="finish">{{ signedIn ? 'Go to my dashboard' : 'Log in now' }}</button>
         </div>
       </div>
     </div>

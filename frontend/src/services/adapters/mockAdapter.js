@@ -211,6 +211,8 @@ function toCustomerSafeItem(item) {
     amount: item.amount,
     tenure_months: item.tenure_months,
     city: item.city,
+    ...(item.state && { state: item.state }),
+    ...(item.income_profile && { income_profile: item.income_profile }),
     stage: item.stage,
     stage_label: item.stage_label,
     action_needed: Boolean(item.action_needed),
