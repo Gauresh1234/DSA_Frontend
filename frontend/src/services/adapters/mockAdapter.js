@@ -15,6 +15,17 @@ const DEMO_USER = {
 }
 
 const VALID_REFERRAL_CODE = 'AGT-0042'
+
+// No email is sent in mock mode: every emailed code is this one.
+export const MOCK_EMAIL_CODE = '123456'
+export const MOCK_CAPTCHA_ANSWER = 'FIN42'
+const CAPTCHA_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="56"><rect width="180" height="56" fill="#eef2f7"/><text x="90" y="37" font-family="monospace" font-size="28" letter-spacing="6" text-anchor="middle" fill="#0b1f4d">${MOCK_CAPTCHA_ANSWER}</text></svg>`
+const SECURITY_QUESTIONS = [
+  { id: 1, question: 'What was the name of your first school?' },
+  { id: 2, question: 'In which city were you born?' },
+  { id: 3, question: 'What was your childhood nickname?' },
+  { id: 4, question: 'What was the name of your first pet?' },
+]
 // Mock-only approximation: in production the Frappe server decides which stages
 // count as open and returns an error if the limit is reached. The UI never counts.
 const MAX_OPEN_ENQUIRIES = 5
@@ -232,36 +243,66 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
     }
   }
 
-  async function signUp({ first_name, last_name, email, mobile, consent } = {}) {
-    const firstName = String(first_name || '').trim()
-    const lastName = String(last_name || '').trim()
-    const cleanEmail = String(email || '').trim().toLowerCase()
-    const cleanedMobile = cleanMobile(mobile)
+  const pending = new Map()
+  let nextCustomerId = 1
+  let resetEmail = null
+  let resetGranted = false
 
-    if (!firstName || !lastName) {
-      throw buildHttpError(417, 'Enter your first and last name.')
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      throw buildHttpError(417, 'Enter a valid email address.')
-    }
-    if (!cleanedMobile) {
-      throw buildHttpError(417, 'Enter a valid 10-digit Indian mobile number.')
-    }
-    if (!consent?.accepted) {
-      throw buildHttpError(417, 'Please accept the consent declaration to continue.')
-    }
+  const normalise = value => String(value || '').trim().toLowerCase()
+  const findUser = identifier => users.get(identifier)
+    || [...users.values()].find(user => user.username === identifier)
 
-    if (!users.has(cleanEmail)) {
-      users.set(cleanEmail, {
-        email: cleanEmail,
-        password: null,
-        firstName,
-        lastName,
-        mobile: cleanedMobile,
-      })
+  async function getSecurityQuestions() {
+    return { success: true, questions: SECURITY_QUESTIONS.map(item => ({ ...item })) }
+  }
+
+  async function getCaptcha() {
+    return { success: true, captchaId: 'mock-captcha', image: CAPTCHA_SVG }
+  }
+
+  async function registerCustomer(data = {}) {
+    if (String(data.captchaAnswer || '').trim().toUpperCase() !== MOCK_CAPTCHA_ANSWER) {
+      throw buildHttpError(400, 'The CAPTCHA characters do not match.')
     }
 
-    return { status: 'verification_sent' }
+    const email = normalise(data.email)
+    const username = normalise(data.username)
+    const taken = [...users.values()].some(
+      user => user.email === email || user.username === username || user.mobile === data.phoneNumber
+    )
+    if (taken) {
+      throw buildHttpError(409, 'Email, username or phone number already registered.')
+    }
+
+    const customerId = nextCustomerId
+    nextCustomerId += 1
+    pending.set(customerId, {
+      email,
+      username,
+      password: data.password,
+      firstName: String(data.firstName || '').trim(),
+      lastName: String(data.lastName || '').trim(),
+      mobile: data.phoneNumber,
+    })
+
+    return { success: true, customerId, message: 'Registration received. Enter the code sent to your email.' }
+  }
+
+  async function verifyRegistrationOtp({ customerId, otp } = {}) {
+    const user = pending.get(Number(customerId))
+    if (!user || otp !== MOCK_EMAIL_CODE) {
+      throw buildHttpError(400, 'Invalid or expired verification code.')
+    }
+    pending.delete(Number(customerId))
+    users.set(user.email, user)
+    return { success: true, message: 'Your email has been verified.' }
+  }
+
+  async function resendRegistrationOtp({ customerId } = {}) {
+    if (!pending.has(Number(customerId))) {
+      throw buildHttpError(400, 'We could not find that registration. Please register again.')
+    }
+    return { success: true, message: 'A new code was sent to your email.' }
   }
 
   async function getCurrentCustomer() {
@@ -276,7 +317,7 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
 
   async function loginCustomer({ identifier, password } = {}) {
     const cleanId = String(identifier || '').trim().toLowerCase()
-    const user = users.get(cleanId)
+    const user = findUser(cleanId)
     if (!user || !user.password || password !== user.password) {
       throw buildHttpError(401, 'Invalid login credentials')
     }
@@ -294,14 +335,34 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
   }
 
   async function requestPasswordReset({ email } = {}) {
-    const cleanEmail = String(email || '').trim().toLowerCase()
+    const cleanEmail = normalise(email)
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       throw buildHttpError(417, 'Enter a valid email address.')
     }
+    resetEmail = cleanEmail
+    resetGranted = false
     return {
       success: true,
-      message: 'If an account matches this email address, a password reset link has been sent.',
+      message: 'If an account matches this email address, a verification code has been sent.',
     }
+  }
+
+  async function verifyPasswordResetOtp({ email, otp } = {}) {
+    if (normalise(email) !== resetEmail || !users.has(resetEmail) || otp !== MOCK_EMAIL_CODE) {
+      throw buildHttpError(400, 'Invalid or expired verification code.')
+    }
+    resetGranted = true
+    return { success: true, message: 'Code verified. Choose a new password.' }
+  }
+
+  async function resetPassword({ newPassword } = {}) {
+    if (!resetGranted) {
+      throw buildHttpError(401, 'Your verification has expired.')
+    }
+    users.get(resetEmail).password = newPassword
+    resetGranted = false
+    resetEmail = null
+    return { success: true, message: 'Password changed successfully. Please log in using your new password.' }
   }
 
   async function createEnquiry(payload = {}) {
@@ -419,7 +480,13 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
   }
 
   return {
-    signUp,
+    getSecurityQuestions,
+    getCaptcha,
+    registerCustomer,
+    verifyRegistrationOtp,
+    resendRegistrationOtp,
+    verifyPasswordResetOtp,
+    resetPassword,
     getCurrentCustomer,
     loginCustomer,
     logoutCustomer,

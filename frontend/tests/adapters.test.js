@@ -53,9 +53,15 @@ test('resolveApiAdapterName defaults to frappe, supports mock, and rejects retir
   assert.equal(getApiAdapter('mock'), mockAdapter)
 })
 
-test('frappeAdapter implements only version 1 contract methods and strips legacy Express/OTP functions', () => {
+test('frappeAdapter exposes the portal and code-based auth methods, without link sign-up or legacy enquiry functions', () => {
   const expectedKeys = [
-    'signUp',
+    'getSecurityQuestions',
+    'getCaptcha',
+    'registerCustomer',
+    'verifyRegistrationOtp',
+    'resendRegistrationOtp',
+    'verifyPasswordResetOtp',
+    'resetPassword',
     'getCurrentCustomer',
     'loginCustomer',
     'logoutCustomer',
@@ -72,14 +78,8 @@ test('frappeAdapter implements only version 1 contract methods and strips legacy
   }
 
   for (const removed of [
+    'signUp',
     'getCsrfToken',
-    'getSecurityQuestions',
-    'getCaptcha',
-    'registerCustomer',
-    'verifyRegistrationOtp',
-    'resendRegistrationOtp',
-    'verifyPasswordResetOtp',
-    'resetPassword',
     'saveEnquiry',
     'submitEnquiry',
     'sendEnquiryMobileOtp',
@@ -92,7 +92,7 @@ test('frappeAdapter implements only version 1 contract methods and strips legacy
   }
 })
 
-test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, reset, logout, and 403 CSRF retry once', async () => {
+test('frappeAdapter executes registerCustomer, login -> me CSRF in-memory, enquiries, reset, logout, and 403 CSRF retry once', async () => {
   const calls = []
   let activeCsrf = 'csrf-v1'
   let fail403Once = false
@@ -104,9 +104,9 @@ test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, rese
       const parsed = new URL(url)
       const pathname = parsed.pathname
 
-      if (pathname === `${PORTAL_METHOD_PREFIX}sign_up`) {
+      if (pathname === `${PORTAL_METHOD_PREFIX}register`) {
         return new Response(
-          JSON.stringify({ message: { status: 'verification_sent' } }),
+          JSON.stringify({ message: { success: true, customerId: 7 } }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
       }
@@ -207,9 +207,9 @@ test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, rese
         )
       }
 
-      if (pathname === '/api/method/frappe.core.doctype.user.user.reset_password') {
+      if (pathname === `${PORTAL_METHOD_PREFIX}request_password_reset`) {
         return new Response(
-          JSON.stringify({ message: 'Password reset instructions have been sent to your email.' }),
+          JSON.stringify({ message: { success: true, message: 'A verification code has been sent.' } }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
       }
@@ -222,15 +222,10 @@ test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, rese
     },
   })
 
-  // signUp: no password, no CSRF header
-  const signUpRes = await adapter.signUp({
-    first_name: 'Asha',
-    last_name: 'Tester',
-    email: 'asha@example.com',
-    mobile: '9876543210',
-    consent: { accepted: true, version: '2026-12' },
-  })
-  assert.deepEqual(signUpRes, { status: 'verification_sent' })
+  // registerCustomer: guest POST, so no CSRF header
+  const registerRes = await adapter.registerCustomer({ email: 'asha@example.com' })
+  assert.deepEqual(registerRes, { success: true, customerId: 7 })
+  assert.equal(calls[0].init.method, 'POST')
   assert.equal(calls[0].init.headers['X-Frappe-CSRF-Token'], undefined)
 
   // loginCustomer: no CSRF header on /api/method/login, then calls me
@@ -278,10 +273,10 @@ test('frappeAdapter executes signUp, login -> me CSRF in-memory, enquiries, rese
   // requestPasswordReset sends no CSRF header and returns server message
   const reset = await adapter.requestPasswordReset({ email: 'asha@example.com' })
   assert.equal(reset.success, true)
-  assert.match(reset.message, /Password reset instructions/i)
+  assert.match(reset.message, /verification code/i)
   const resetCall = calls.at(-1)
   assert.equal(resetCall.init.headers['X-Frappe-CSRF-Token'], undefined)
-  assert.deepEqual(JSON.parse(resetCall.init.body), { user: 'asha@example.com' })
+  assert.deepEqual(JSON.parse(resetCall.init.body), { email: 'asha@example.com' })
 
   // logoutCustomer sends X-Frappe-CSRF-Token and clears token + cached customer
   const loggedOut = await adapter.logoutCustomer()
@@ -371,13 +366,13 @@ test('frappeAdapter handles fail-closed me shapes, _server_messages HTML strippi
   const missingMethodAdapter = createFrappeAdapter({
     fetchImpl: async () => new Response(
       JSON.stringify({
-        _server_messages: '["{\\"message\\": \\"Failed to get method for command dsa_loan.dsa_loan_portal.customer_portal.sign_up\\"}"]',
+        _server_messages: '["{\\"message\\": \\"Failed to get method for command dsa_loan.dsa_loan_portal.customer_portal.register\\"}"]',
       }),
       { status: 417 }
     ),
   })
   await assert.rejects(
-    () => missingMethodAdapter.signUp({ first_name: 'A', last_name: 'B', email: 'a@b.com', mobile: '9876543210', consent: { accepted: true, version: '2026-12' } }),
+    () => missingMethodAdapter.registerCustomer({ email: 'a@b.com' }),
     err => err instanceof BackendNotAvailableError && err.response?.status === 417
   )
 
@@ -503,16 +498,7 @@ test('mockAdapter seeds demo user and every enquiry stage, enforces contract val
     err => err.response?.status === 417 && /5 open enquiries/i.test(err.response?.data?.message)
   )
 
-  // signUp & requestPasswordReset match contract shapes
-  const signUpRes = await adapter.signUp({
-    first_name: 'Riya',
-    last_name: 'Shah',
-    email: 'riya@example.com',
-    mobile: '9876543211',
-    consent: { accepted: true, version: '2026-12' },
-  })
-  assert.deepEqual(signUpRes, { status: 'verification_sent' })
-
+  // password reset request matches the contract shape
   const resetRes = await adapter.requestPasswordReset({ email: 'riya@example.com' })
   assert.equal(resetRes.success, true)
 

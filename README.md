@@ -1,7 +1,7 @@
 # FinConnect
 
 Frontend web application for FinConnect built with Vue 3, Vite, and Tailwind CSS 4:
-- **Customer portal v1** (`/register`, `/check-email`, `/login`, `/forgot-password`, `/dashboard`, `/enquiries/new`, `/enquiries/:id`, `/terms`, `/privacy`, `/help`)
+- **Customer portal v1** (`/register`, `/verify-registration-otp`, `/login`, `/forgot-password`, `/dashboard`, `/enquiries/new`, `/enquiries/:id`, `/terms`, `/privacy`, `/help`)
 - **DSA analytics dashboard** (`/dashboards`, connecting to Frappe / ERPNext or running in sample mode; see [frontend/README.md](frontend/README.md))
 
 ## Prerequisites
@@ -41,7 +41,7 @@ $env:VITE_API_ADAPTER='mock'; npm run dev
 VITE_API_ADAPTER=mock npm run dev
 ```
 
-Open `http://localhost:5173`. Demo credentials: `demo@example.com` / `Demo-Pass-2026`. Valid mock referral code in the enquiry wizard: `AGT-0042` (seeded with 8 enquiries covering every stage).
+Open `http://localhost:5173`. Demo credentials: `demo@example.com` / `Demo-Pass-2026`. Mock mode sends no email: the emailed code is always `123456` and the CAPTCHA answer is `FIN42`. Valid mock referral code in the enquiry wizard: `AGT-0042` (seeded with 8 enquiries covering every stage).
 
 ### 2. Local Frappe mode against `dsaloan.local` (via Vite dev proxy)
 

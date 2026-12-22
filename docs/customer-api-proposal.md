@@ -2,7 +2,9 @@
 
 For: Kalyani (backend) and the frontend team. Status: **agreed for version 1 with the changes below** (Kalyani, 2026-12-16). Written 2026-12-15 after her first reply (see `backend-integration-map.md`, section 8).
 
-**Changes agreed on 2026-12-16 (these override anything below that says otherwise):**
+**Frontend change, 2026-12-22 (not yet agreed with backend):** the frontend went back to the original flow: a 6-digit emailed code, with password, security questions and CAPTCHA at sign-up, and a code-based password reset. This replaces the first bullet below and the `sign_up` and email-link sections. The methods it needs are in `backend-contract.md`, sections 1 and 5.
+
+**Changes agreed on 2026-12-16 (these override anything below that says otherwise, except the note above):**
 - `sign_up` has **no password**. The customer sets it from the emailed link, so nobody can log in before verifying their email. Password reset is also an emailed link.
 - Default intake branch is a configurable setting. Branch order: referral code's agent branch, then the customer's preferred branch, then the default.
 - `referral_code` lives on Agent Master. An unknown code is **rejected with a clear message**. The referring agent **owns the lead**.

@@ -25,8 +25,8 @@ const year = new Date().getFullYear()
 
 const features = [
   { to: '/login', title: 'Secure log-in', text: 'Sessions end automatically', icon: ShieldCheck },
-  { to: '/register', title: 'Verified accounts', text: 'Verification link by email', icon: MailCheck },
-  { to: '/forgot-password', title: 'Password recovery', text: 'Reset link sent by email', icon: KeyRound },
+  { to: '/verify-registration-otp', title: 'Verified accounts', text: 'One-time code by email', icon: MailCheck },
+  { to: '/forgot-password', title: 'Password recovery', text: 'Reset in three steps', icon: KeyRound },
 ]
 </script>
 

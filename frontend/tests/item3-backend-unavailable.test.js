@@ -31,8 +31,9 @@ test('BackendNotAvailableError preserves its specific message through getApiErro
     'We could not reach FinConnect. Check your connection and try again.'
   )
 
-  const [registerSrc, forgotSrc, wizardSrc, detailsSrc, dashboardSrc] = await Promise.all([
+  const [registerSrc, verifyRegSrc, forgotSrc, wizardSrc, detailsSrc, dashboardSrc] = await Promise.all([
     fs.readFile(path.join(viewsDir, 'RegisterView.vue'), 'utf8'),
+    fs.readFile(path.join(viewsDir, 'VerifyRegistrationOtpView.vue'), 'utf8'),
     fs.readFile(path.join(viewsDir, 'ForgotPasswordView.vue'), 'utf8'),
     fs.readFile(path.join(viewsDir, 'EnquiryWizardView.vue'), 'utf8'),
     fs.readFile(path.join(viewsDir, 'EnquiryDetailsView.vue'), 'utf8'),
@@ -41,6 +42,7 @@ test('BackendNotAvailableError preserves its specific message through getApiErro
 
   for (const [name, src] of [
     ['RegisterView', registerSrc],
+    ['VerifyRegistrationOtpView', verifyRegSrc],
     ['ForgotPasswordView', forgotSrc],
     ['EnquiryWizardView', wizardSrc],
     ['EnquiryDetailsView', detailsSrc],

@@ -55,7 +55,13 @@ export function getApiErrorMessage(error, fallback) {
 }
 
 // Customer portal v1 API methods
-export const signUp = (...args) => activeAdapter.signUp(...args)
+export const getSecurityQuestions = (...args) => activeAdapter.getSecurityQuestions(...args)
+export const getCaptcha = (...args) => activeAdapter.getCaptcha(...args)
+export const registerCustomer = (...args) => activeAdapter.registerCustomer(...args)
+export const verifyRegistrationOtp = (...args) => activeAdapter.verifyRegistrationOtp(...args)
+export const resendRegistrationOtp = (...args) => activeAdapter.resendRegistrationOtp(...args)
+export const verifyPasswordResetOtp = (...args) => activeAdapter.verifyPasswordResetOtp(...args)
+export const resetPassword = (...args) => activeAdapter.resetPassword(...args)
 export const getCurrentCustomer = (...args) => activeAdapter.getCurrentCustomer(...args)
 export const loginCustomer = (...args) => activeAdapter.loginCustomer(...args)
 export const logoutCustomer = (...args) => activeAdapter.logoutCustomer(...args)

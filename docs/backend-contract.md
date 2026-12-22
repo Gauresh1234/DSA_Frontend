@@ -17,7 +17,7 @@ This document defines the HTTP contract implemented by `frontend/src/services/ap
 - **Credentials & encoding**: `credentials: 'include'`, `Accept: application/json`, and `Content-Type: application/json` whenever a request body is sent.
 - **Frappe response envelope**: Standard Frappe responses wrap return values inside `{ "message": ... }`. `frappeAdapter.js` unwraps `payload.message`.
 - **In-memory CSRF token**: Verified against `dsaloan.local`, Frappe does not set a JavaScript-readable `csrf_token` cookie on `HttpOnly` / same-site responses. Instead, `customer_portal.me` returns `{ csrf_token }` inside `message`. `frappeAdapter.js` holds it in module memory only:
-  - Guest POSTs (`sign_up`, `/api/method/login`, `reset_password`) omit `X-Frappe-CSRF-Token`.
+  - Guest POSTs (registration, password reset, `/api/method/login`) omit `X-Frappe-CSRF-Token`.
   - Authenticated POSTs (`create_enquiry`, `/api/method/logout`) attach `X-Frappe-CSRF-Token` from memory.
   - On a `403` response to an authenticated POST, `frappeAdapter.js` calls `getCurrentCustomer({ forceRefresh: true })` to fetch a fresh token via `me` and retries the POST **once**.
 
@@ -40,24 +40,19 @@ This document defines the HTTP contract implemented by `frontend/src/services/ap
 
 Method paths below use prefix `/api/method/dsa_loan.dsa_loan_portal.customer_portal.` unless noted as built-in Frappe.
 
-### 1. `signUp(payload)`
-- **Endpoint**: `POST /api/method/dsa_loan.dsa_loan_portal.customer_portal.sign_up`
-- **Status**: Planned `customer_portal` method (throws `BackendNotAvailableError` if backend method is missing).
-- **CSRF**: Not sent (`skipCsrf: true`).
-- **Request**:
-  ```json
-  {
-    "first_name": "Asha",
-    "last_name": "Verma",
-    "email": "asha@example.com",
-    "mobile": "9876543210",
-    "consent": {
-      "accepted": true,
-      "version": "2026-12"
-    }
-  }
-  ```
-- **Response (`200`)**: `{ "message": { "status": "verification_sent" } }` -> returns `{ status: "verification_sent" }`.
+### 1. Sign-up with an emailed 6-digit code
+
+All are guest calls under `/api/method/dsa_loan.dsa_loan_portal.customer_portal.`, sent without a CSRF token. All are **planned**: none exists in `dsa_loan` yet, so each throws `BackendNotAvailableError` until added. Every response is `{ "message": { "success": true, ... } }`.
+
+| Function | Method | Request | Response fields besides `success` |
+|---|---|---|---|
+| `getSecurityQuestions()` | `GET security_questions` | none | `questions: [{ id, question }]` |
+| `getCaptcha()` | `GET captcha` | none | `captchaId`, `image` (data URI or SVG) |
+| `registerCustomer(data)` | `POST register` | `firstName`, `lastName`, `email`, `username`, `phoneNumber` (E.164), `password`, `captchaId`, `captchaAnswer`, `securityAnswers: [{ questionId, answer }]` (three) | `customerId` (positive integer), `message` |
+| `verifyRegistrationOtp(data)` | `POST verify_registration_otp` | `customerId`, `otp` | `message` |
+| `resendRegistrationOtp(data)` | `POST resend_registration_otp` | `customerId`, `email` | `message` |
+
+The backend emails the code. Codes expire after 5 minutes. The account cannot log in until the code is verified. Errors shown by the screens: a CAPTCHA message containing "captcha" (400) and a duplicate account message containing "already registered" (400 or 409).
 
 ### 2. `getCurrentCustomer({ forceRefresh } = {})`
 - **Endpoint**: `GET /api/method/dsa_loan.dsa_loan_portal.customer_portal.me`
@@ -92,9 +87,17 @@ Method paths below use prefix `/api/method/dsa_loan.dsa_loan_portal.customer_por
 - **CSRF**: Sends `X-Frappe-CSRF-Token` from memory if present.
 - **Behavior**: Always clears in-memory CSRF token and `me` cache in a `finally` block. `logoutCustomerSession()` treats `401` as already logged out, clears legacy browser storage keys, and routes to `/login`.
 
-### 5. `requestPasswordReset({ email })`
-- **Endpoint**: `POST /api/method/frappe.core.doctype.user.user.reset_password` (`{ "user": email }`, `skipCsrf: true`) — **EXISTS** in Frappe (`integration map §4.2`).
-- **Response (`200`)**: Generic message displayed verbatim to the user (`{ success: true, message }`). Frappe mails a password reset link directly.
+### 5. Password reset with an emailed 6-digit code
+
+Guest calls under `/api/method/dsa_loan.dsa_loan_portal.customer_portal.`, all **planned**. Frappe's built-in reset (which mails a link) is not used.
+
+| Function | Method | Request |
+|---|---|---|
+| `requestPasswordReset(data)` | `POST request_password_reset` | `email` |
+| `verifyPasswordResetOtp(data)` | `POST verify_password_reset_otp` | `email`, `otp` |
+| `resetPassword(data)` | `POST reset_password` | `newPassword` |
+
+Each returns `{ "message": { "success": true, "message": "..." } }`. A verified code must give the browser a short-lived reset grant (cookie) that `reset_password` checks; without it, answer `401`. A wrong or expired code is `400`. The request step gives the same answer whether or not the account exists.
 
 ### 6. `createEnquiry(payload)`
 - **Endpoint**: `POST /api/method/dsa_loan.dsa_loan_portal.customer_portal.create_enquiry`

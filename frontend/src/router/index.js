@@ -3,9 +3,8 @@ import { createCustomerAuthGuard } from './guards'
 
 const routes = [
   {
-    // Frappe lands a customer on /customer/ right after they set their
-    // password and are logged in. The dashboard guard calls me() and only
-    // falls back to /login (with a redirect back) if there is no session.
+    // The dashboard guard calls me() and falls back to /login (with a
+    // redirect back) if there is no session.
     path: '/',
     redirect: '/dashboard',
   },
@@ -26,9 +25,9 @@ const routes = [
     component: () => import('../views/ForgotPasswordView.vue'),
   },
   {
-    path: '/check-email',
-    name: 'CheckEmail',
-    component: () => import('../views/CheckEmailView.vue'),
+    path: '/verify-registration-otp',
+    name: 'VerifyRegistrationOtp',
+    component: () => import('../views/VerifyRegistrationOtpView.vue'),
   },
   {
     path: '/dashboards',

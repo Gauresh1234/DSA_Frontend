@@ -208,21 +208,32 @@ export function createFrappeAdapter({
     return payload
   }
 
-  async function signUp({ first_name, last_name, email, mobile, consent } = {}) {
-    const payload = await frappeFetch(`${PORTAL_METHOD_PREFIX}sign_up`, {
-      method: 'POST',
+  // Guest calls for the code-based sign-up and password reset. These are
+  // planned customer_portal methods; a missing one raises
+  // BackendNotAvailableError in frappeFetch.
+  async function guestCall(name, feature, body) {
+    const payload = await frappeFetch(`${PORTAL_METHOD_PREFIX}${name}`, {
+      ...(body === undefined ? {} : { method: 'POST', body }),
       skipCsrf: true,
-      feature: 'Customer sign-up',
-      body: { first_name, last_name, email, mobile, consent },
+      feature,
     })
 
     const msg = payload?.message
-    if (!msg || typeof msg !== 'object' || msg.status !== 'verification_sent') {
+    if (!msg || typeof msg !== 'object' || typeof msg.success !== 'boolean') {
       throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.', payload)
     }
 
     return msg
   }
+
+  const getSecurityQuestions = () => guestCall('security_questions', 'Security questions')
+  const getCaptcha = () => guestCall('captcha', 'Registration CAPTCHA')
+  const registerCustomer = data => guestCall('register', 'Customer registration', data)
+  const verifyRegistrationOtp = data => guestCall('verify_registration_otp', 'Registration email code', data)
+  const resendRegistrationOtp = data => guestCall('resend_registration_otp', 'Registration code resend', data)
+  const requestPasswordReset = data => guestCall('request_password_reset', 'Password reset', data)
+  const verifyPasswordResetOtp = data => guestCall('verify_password_reset_otp', 'Password reset code', data)
+  const resetPassword = data => guestCall('reset_password', 'Password reset', data)
 
   async function getCurrentCustomer({ forceRefresh = false } = {}) {
     if (forceRefresh) {
@@ -336,25 +347,6 @@ export function createFrappeAdapter({
     }
   }
 
-  async function requestPasswordReset({ email } = {}) {
-    const payload = await frappeFetch('/api/method/frappe.core.doctype.user.user.reset_password', {
-      method: 'POST',
-      skipCsrf: true,
-      feature: 'Password reset',
-      body: { user: email },
-    })
-
-    const serverMsg = extractFrappeErrorMessage(200, payload)
-    const cleanMsg = serverMsg === 'Frappe returned 200.'
-      ? 'If an account exists for this email, password reset instructions have been sent.'
-      : serverMsg
-
-    return {
-      success: true,
-      message: cleanMsg,
-    }
-  }
-
   async function createEnquiry(enquiryPayload) {
     const payload = await frappeFetch(`${PORTAL_METHOD_PREFIX}create_enquiry`, {
       method: 'POST',
@@ -398,7 +390,13 @@ export function createFrappeAdapter({
   }
 
   return {
-    signUp,
+    getSecurityQuestions,
+    getCaptcha,
+    registerCustomer,
+    verifyRegistrationOtp,
+    resendRegistrationOtp,
+    verifyPasswordResetOtp,
+    resetPassword,
     getCurrentCustomer,
     loginCustomer,
     logoutCustomer,
