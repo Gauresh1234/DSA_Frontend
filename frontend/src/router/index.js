@@ -1,12 +1,15 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { createCustomerAuthGuard } from './guards'
+import { getDashboardScrollTarget, rememberDashboardScroll } from '../services/dashboardSnapshot'
 
 const routes = [
   {
-    // The dashboard guard calls me() and falls back to /login (with a
-    // redirect back) if there is no session.
+    // Guests see the landing page; the guard sends signed-in customers on to
+    // /dashboard, as it does for /login.
     path: '/',
-    redirect: '/dashboard',
+    name: 'Landing',
+    meta: { guestOnly: true },
+    component: () => import('../views/LandingView.vue'),
   },
   {
     path: '/register',
@@ -39,6 +42,12 @@ const routes = [
     name: 'CustomerDashboard',
     meta: { requiresCustomerAuth: true },
     component: () => import('../views/CustomerDashboardView.vue'),
+  },
+  {
+    path: '/profile',
+    name: 'Profile',
+    meta: { requiresCustomerAuth: true },
+    component: () => import('../views/ProfileView.vue'),
   },
   {
     path: '/enquiries/new',
@@ -80,11 +89,12 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 
-  scrollBehavior() {
-    return { top: 0 }
-  },
+  scrollBehavior: getDashboardScrollTarget,
 })
 
 router.beforeEach(createCustomerAuthGuard())
+router.beforeEach((to, from) => {
+  if (from.name === 'CustomerDashboard' && to.name !== from.name) rememberDashboardScroll(window.scrollY)
+})
 
 export default router

@@ -85,8 +85,9 @@ test('EnquiryDetailsView renders read-only summary, API stage_label, action_need
   })
 
   const Stub = defineComponent({ template: '<div><slot /><slot name="actions" /></div>' })
+  const StageTracker = defineComponent({ props: ['stage'], template: '<ol>tracker:{{ stage }}</ol>' })
   const Comp = defineComponent({
-    components: { PortalLayout: Stub, RouterLink: Stub, CircleAlert: Stub, Info: Stub, LoaderCircle: Stub, LogOut: Stub, RotateCw: Stub },
+    components: { CustomerShell: Stub, StageTracker, RouterLink: Stub, CircleAlert: Stub, Info: Stub, LoaderCircle: Stub, RotateCw: Stub },
     data: () => ({
       ENQUIRY_TRACKER_STAGES,
       customer: { firstName: 'Asha', lastName: 'Demo', email: 'demo@example.com', mobile: '9876543210' },
@@ -111,8 +112,9 @@ test('EnquiryDetailsView renders read-only summary, API stage_label, action_need
       },
       referenceLabel: 'CRM-LEAD-2026-00012',
       stageLabel: 'We need more information from you',
-      trackerIndex: 1,
       isOutcome: false,
+      nextStepText: 'Our team will contact you directly.',
+      visual: { icon: 'span', color: '#000', soft: '#fff' },
       stageChipClass: 'fc-chip--wait',
       summaryRows: [
         { label: 'Reference', value: 'CRM-LEAD-2026-00012' },
@@ -120,8 +122,9 @@ test('EnquiryDetailsView renders read-only summary, API stage_label, action_need
       ],
     }),
     methods: {
-      formatRupees: val => `₹${val}`,
+      formatLoanAmount: val => `₹${val}`,
       formatDate: val => val,
+      goToSection: () => {},
       handleLogout: () => {},
       loadDetails: () => {},
     },
@@ -132,12 +135,15 @@ test('EnquiryDetailsView renders read-only summary, API stage_label, action_need
   assert.match(html, /CRM-LEAD-2026-00012/)
   assert.match(html, /We need more information from you/)
   assert.match(html, /Action needed on your enquiry/)
+  assert.match(html, /tracker:in_review/)
+  assert.match(html, /Our team will contact you directly\./)
   assert.doesNotMatch(html, /Send reply|Upload document|>Edit</i)
 })
 
-test('CustomerDashboardView reads me profile fields cleanly and shows read-only enquiry cards without Edit or Continue', async () => {
+test('the dashboard and profile page read me profile fields cleanly, with read-only enquiry cards without Edit or Continue', async () => {
   const dashSource = await fs.readFile(path.join(srcDir, 'views/CustomerDashboardView.vue'), 'utf8')
-  assert.match(dashSource, /customer\.mobile/)
-  assert.match(dashSource, /requestPasswordReset/)
+  const profileSource = await fs.readFile(path.join(srcDir, 'views/ProfileView.vue'), 'utf8')
+  assert.match(profileSource, /requestPasswordReset/)
+  assert.doesNotMatch(profileSource, /customer\.username|customer\.phoneNumber/)
   assert.doesNotMatch(dashSource, /Continue where you left off|View and update|customer\.username|customer\.phoneNumber/)
 })

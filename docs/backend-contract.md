@@ -139,3 +139,17 @@ Each returns `{ "message": { "success": true, "message": "..." } }`. A verified 
 - **Endpoint**: `GET /api/method/dsa_loan.dsa_loan_portal.customer_portal.get_enquiry?id=<id>`
 - **Status**: Planned `customer_portal` method.
 - **Response (`200`)**: `{ "message": { ...single item matching shape above... } }` -> returns unwrapped enquiry object. Read-only in customer portal v1.
+
+### 9. Profile page: `updateProfile(data)`, `requestEmailChange(data)`, `verifyEmailChange(data)`
+
+Signed-in `POST` calls with the CSRF token, all **planned**: until they exist, saving shows "not available in the current backend adapter".
+
+| Function | Method | Request | Response (`message`) |
+|---|---|---|---|
+| `updateProfile(data)` | `update_profile` | `first_name`, `last_name`, `mobile` (E.164, for example `+919876543210`) | Same fields as `me` |
+| `requestEmailChange(data)` | `request_email_change` | `email` (the new address) | `{ "success": true, "message": "..." }` |
+| `verifyEmailChange(data)` | `verify_email_change` | `email`, `otp` | Same fields as `me`, with the new email |
+
+- The server must take the customer from the session, never from the request, and check the values again.
+- `request_email_change` mails a 6-digit code to the **new** address. The email changes only after `verify_email_change` accepts that code; a wrong or expired code is `400`.
+- The email is the Frappe `User` name. `verify_email_change` must keep the session signed in and move the customer's enquiries to the new email. If that needs a new CSRF token, return it as `csrf_token`.

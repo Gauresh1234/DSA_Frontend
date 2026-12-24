@@ -33,7 +33,7 @@ const features = [
 <template>
   <div class="as">
     <aside class="as-panel" aria-label="FinConnect">
-      <RouterLink to="/login" class="as-panel__logo" aria-label="FinConnect home">
+      <RouterLink to="/" class="as-panel__logo" aria-label="FinConnect home">
         <FinConnectLogo variant="dark" :height="40" />
       </RouterLink>
 
@@ -61,7 +61,7 @@ const features = [
 
     <div class="as-main">
       <header class="as-top">
-        <RouterLink to="/login" class="as-top__logo" aria-label="FinConnect home">
+        <RouterLink to="/" class="as-top__logo" aria-label="FinConnect home">
           <FinConnectLogo variant="dark" :height="28" />
         </RouterLink>
         <div v-if="slots.actions" class="as-top__actions">

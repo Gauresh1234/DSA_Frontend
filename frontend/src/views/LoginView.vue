@@ -333,7 +333,7 @@ onMounted(() => {
 
       <div class="fc-card fc-split">
         <span class="fc-strong" style="font-size: 14px">New to FinConnect?</span>
-        <RouterLink to="/register" class="fc-btn fc-btn--secondary">Create an account</RouterLink>
+        <RouterLink to="/register" class="fc-btn fc-btn--secondary" style="color: var(--fc-blue)">Create an account</RouterLink>
       </div>
 
       <p class="fc-note">

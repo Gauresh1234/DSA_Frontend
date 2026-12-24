@@ -1,6 +1,7 @@
 import { BackendNotAvailableError } from './adapters/errors.js'
 import { createFrappeAdapter, frappeAdapter } from './adapters/frappeAdapter.js'
 import { createMockAdapter, mockAdapter } from './adapters/mockAdapter.js'
+import { clearDashboardSnapshot } from './dashboardSnapshot.js'
 
 export { BackendNotAvailableError }
 
@@ -63,9 +64,15 @@ export const resendRegistrationOtp = (...args) => activeAdapter.resendRegistrati
 export const verifyPasswordResetOtp = (...args) => activeAdapter.verifyPasswordResetOtp(...args)
 export const resetPassword = (...args) => activeAdapter.resetPassword(...args)
 export const getCurrentCustomer = (...args) => activeAdapter.getCurrentCustomer(...args)
-export const loginCustomer = (...args) => activeAdapter.loginCustomer(...args)
+export const loginCustomer = (...args) => {
+  clearDashboardSnapshot()
+  return activeAdapter.loginCustomer(...args)
+}
 export const logoutCustomer = (...args) => activeAdapter.logoutCustomer(...args)
 export const requestPasswordReset = (...args) => activeAdapter.requestPasswordReset(...args)
+export const updateProfile = (...args) => activeAdapter.updateProfile(...args)
+export const requestEmailChange = (...args) => activeAdapter.requestEmailChange(...args)
+export const verifyEmailChange = (...args) => activeAdapter.verifyEmailChange(...args)
 export const createEnquiry = (...args) => activeAdapter.createEnquiry(...args)
 export const getEnquiries = (...args) => activeAdapter.getEnquiries(...args)
 export const getEnquiry = (...args) => activeAdapter.getEnquiry(...args)

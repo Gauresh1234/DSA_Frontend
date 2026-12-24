@@ -1,7 +1,7 @@
 # FinConnect
 
 Frontend web application for FinConnect built with Vue 3, Vite, and Tailwind CSS 4:
-- **Customer portal v1** (`/register`, `/verify-registration-otp`, `/login`, `/forgot-password`, `/dashboard`, `/enquiries/new`, `/enquiries/:id`, `/terms`, `/privacy`, `/help`)
+- **Customer portal v1** (`/register`, `/verify-registration-otp`, `/login`, `/forgot-password`, `/dashboard`, `/profile`, `/enquiries/new`, `/enquiries/:id`, `/terms`, `/privacy`, `/help`)
 - **DSA analytics dashboard** (`/dashboards`, connecting to Frappe / ERPNext or running in sample mode; see [frontend/README.md](frontend/README.md))
 
 ## Prerequisites

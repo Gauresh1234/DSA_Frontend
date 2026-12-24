@@ -34,6 +34,56 @@ export const LOAN_PURPOSES_BY_TYPE = {
   ],
 }
 
+/*
+ * The loan types customers pick from. The backend accepts only LOAN_TYPES, so
+ * each option maps to one of those plus the purposes it covers. "Home Loan" is
+ * split up here because it would overlap with the two purchase options.
+ */
+export const LOAN_OPTIONS = [
+  {
+    label: 'Purchase - Ready Property',
+    loanType: 'Home Loan',
+    purposes: ['Purchase - Ready Property'],
+    summary: 'Buy a finished home, ready to move in.',
+  },
+  {
+    label: 'Purchase - Under Construction',
+    loanType: 'Home Loan',
+    purposes: ['Purchase - Under Construction'],
+    summary: 'Book a home in a project that is still being built.',
+  },
+  {
+    label: 'Self Construction / Renovation',
+    loanType: 'Home Loan',
+    purposes: ['Self Construction', 'Extension / Renovation'],
+    summary: 'Build on land you own, or extend and renovate your home.',
+  },
+  {
+    label: 'Loan Against Property',
+    loanType: 'Loan Against Property',
+    purposes: LOAN_PURPOSES_BY_TYPE['Loan Against Property'],
+    summary: 'Unlock equity in residential or commercial property.',
+  },
+  {
+    label: 'Balance Transfer',
+    loanType: 'Balance Transfer',
+    purposes: LOAN_PURPOSES_BY_TYPE['Balance Transfer'],
+    summary: 'Move an existing home loan for better terms or a top-up.',
+  },
+  {
+    label: 'Plot',
+    loanType: 'Plot',
+    purposes: LOAN_PURPOSES_BY_TYPE.Plot,
+    summary: 'Finance the purchase of a residential plot.',
+  },
+  {
+    label: 'Plot + Construction',
+    loanType: 'Plot + Construction',
+    purposes: LOAN_PURPOSES_BY_TYPE['Plot + Construction'],
+    summary: 'Combine plot acquisition and construction funding.',
+  },
+]
+
 export const INCOME_PROFILES = [
   'Salaried',
   'Business Owner',
@@ -100,12 +150,10 @@ export const INDIAN_STATES = [
   'West Bengal',
 ]
 
-export const LOAN_TYPE_SUMMARIES = {
-  'Home Loan': 'Buy a ready or under-construction home, build, or renovate.',
-  'Loan Against Property': 'Unlock equity in residential or commercial property.',
-  'Balance Transfer': 'Move an existing home loan for better terms or a top-up.',
-  Plot: 'Finance the purchase of a residential plot.',
-  'Plot + Construction': 'Combine plot acquisition and construction funding.',
+/* Finds an option by its label. A backend type, as in an old "Home Loan" link, gives its first option. */
+export function findLoanOption(name) {
+  return LOAN_OPTIONS.find(option => option.label === name)
+    ?? LOAN_OPTIONS.find(option => option.loanType === name)
 }
 
 export function getPurposesForLoanType(loanType) {

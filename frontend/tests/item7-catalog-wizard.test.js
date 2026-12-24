@@ -12,12 +12,15 @@ import {
   CONTACT_TIMES,
   INCOME_PROFILES,
   INDIAN_STATES,
+  LOAN_OPTIONS,
   LOAN_PURPOSES_BY_TYPE,
   LOAN_TYPES,
+  findLoanOption,
   getPurposesForLoanType,
   isValidLoanPurpose,
 } from '../src/config/loanCatalog.js'
 import { createMockAdapter } from '../src/services/adapters/mockAdapter.js'
+import { formatAmountInWords } from '../src/services/amountInWords.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const srcDir = path.resolve(__dirname, '../src')
@@ -121,6 +124,22 @@ test('loanCatalog exports the exact 5 loan types, purposes, 10 income profiles, 
   assert.equal(isValidLoanPurpose('Home Loan', 'Renovation'), false)
 })
 
+test('the loan options cover every backend type and purpose exactly once', () => {
+  const offered = LOAN_OPTIONS.flatMap(option => option.purposes.map(purpose => `${option.loanType} > ${purpose}`))
+  const accepted = LOAN_TYPES.flatMap(type => LOAN_PURPOSES_BY_TYPE[type].map(purpose => `${type} > ${purpose}`))
+  assert.deepEqual([...offered].sort(), [...accepted].sort())
+
+  const labels = LOAN_OPTIONS.map(option => option.label)
+  assert.equal(new Set(labels).size, labels.length)
+  assert.ok(labels.includes('Purchase - Ready Property'))
+  assert.ok(labels.includes('Purchase - Under Construction'))
+  assert.ok(!labels.includes('Home Loan'))
+
+  for (const label of labels) assert.equal(findLoanOption(label).label, label)
+  assert.equal(findLoanOption('Home Loan').label, 'Purchase - Ready Property')
+  assert.equal(findLoanOption('Car Loan'), undefined)
+})
+
 test('mockAdapter seeded enquiries all pass catalog purpose, income profile, and state validation', async () => {
   const adapter = createMockAdapter()
   await adapter.loginCustomer({ identifier: 'demo@example.com', password: 'Demo-Pass-2026' })
@@ -183,13 +202,13 @@ test('EnquiryWizardView is a 3-step in-memory wizard without drafts, autosave, p
       errorMessage: '',
       logoutError: '',
       submittedEnquiry: null,
-      LOAN_TYPES,
+      LOAN_OPTIONS,
       INDIAN_STATES,
       INCOME_PROFILES,
       CONTACT_METHODS,
       CONTACT_TIMES,
       PORTAL_CONSENT: { version: '2026-12', enquiryText: 'Consent' },
-      availablePurposes: LOAN_PURPOSES_BY_TYPE['Home Loan'],
+      loanOption: LOAN_OPTIONS[0],
       tenureMonths: 240,
       form: {
         loan_type: 'Home Loan',
@@ -208,12 +227,15 @@ test('EnquiryWizardView is a 3-step in-memory wizard without drafts, autosave, p
     }),
     methods: {
       formatRupees: val => `₹${val}`,
+      formatAmountInWords,
+      answerLeave: () => {},
       jumpToStep: () => {},
       goNext: () => {},
       goBack: () => {},
       handleSubmit: () => {},
       handleLogout: () => {},
       clearFieldError: () => {},
+      selectLoanOption: () => {},
       startAnotherEnquiry: () => {},
     },
     render: renderFn,
@@ -221,9 +243,11 @@ test('EnquiryWizardView is a 3-step in-memory wizard without drafts, autosave, p
 
   const html = await renderToString(createSSRApp(WizardStepOne))
   assert.match(html, /Step 1 of 3/)
+  assert.match(html, /₹50 lakh/)
   assert.doesNotMatch(html, /of 10/)
-  assert.match(html, /Home Loan/)
-  assert.match(html, /Plot \+ Construction/)
+  for (const { label } of LOAN_OPTIONS) assert.ok(html.includes(`>${label}</option>`), `Expected ${label}`)
+  // One purpose means nothing to choose, so the purpose field is not shown.
+  assert.doesNotMatch(html, /Loan purpose/)
 
   const dashSource = await fs.readFile(path.join(srcDir, 'views/CustomerDashboardView.vue'), 'utf8')
   assert.match(dashSource, /loan_type:\s*selectedProduct\.value/)

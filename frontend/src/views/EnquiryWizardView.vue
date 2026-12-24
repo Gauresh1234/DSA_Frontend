@@ -1,6 +1,6 @@
 <script setup>
-import { ref, reactive, computed, watch, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   Check,
   CircleAlert,
@@ -9,6 +9,7 @@ import {
   LogOut,
 } from '@lucide/vue'
 
+import ConfirmLeaveDialog from '@/components/ConfirmLeaveDialog.vue'
 import PortalLayout from '@/components/PortalLayout.vue'
 import { PORTAL_CONSENT } from '@/config/consent'
 import {
@@ -16,8 +17,8 @@ import {
   CONTACT_TIMES,
   INCOME_PROFILES,
   INDIAN_STATES,
-  LOAN_TYPES,
-  getPurposesForLoanType,
+  LOAN_OPTIONS,
+  findLoanOption,
   isValidContactMethod,
   isValidContactTime,
   isValidIncomeProfile,
@@ -30,7 +31,11 @@ import {
   getApiErrorMessage,
   getCurrentCustomer,
 } from '@/services/api'
+import { formatAmountInWords } from '@/services/amountInWords'
+import { clearDashboardSnapshot } from '@/services/dashboardSnapshot'
+import { applyPrefill, describePrefill, loadEnquiryPrefill } from '@/services/enquiryPrefill'
 import { logoutCustomerSession } from '@/services/session'
+import { hasChangedAnswers } from '@/services/unsavedAnswers'
 
 const route = useRoute()
 const router = useRouter()
@@ -50,10 +55,15 @@ const customer = ref(null)
 const errorMessage = ref('')
 const logoutError = ref('')
 const submittedEnquiry = ref(null)
+const prefilledNote = ref('')
+const leaveDialogOpen = ref(false)
+
+/* The option picked in the form. `form` holds the type and purpose the backend knows. */
+const loanOption = ref(LOAN_OPTIONS[0])
 
 const form = reactive({
-  loan_type: LOAN_TYPES[0],
-  loan_purpose: getPurposesForLoanType(LOAN_TYPES[0])[0] || '',
+  loan_type: LOAN_OPTIONS[0].loanType,
+  loan_purpose: LOAN_OPTIONS[0].purposes[0],
   amount: '',
   years: '',
   city: '',
@@ -78,7 +88,44 @@ const fieldErrors = reactive({
   consentAccepted: '',
 })
 
-const availablePurposes = computed(() => getPurposesForLoanType(form.loan_type))
+/* What the form held before the customer typed anything. */
+let startAnswers = {}
+let resolveLeave = null
+
+async function prefillFromLastEnquiry() {
+  if (!customer.value) return
+  const filled = applyPrefill(form, await loadEnquiryPrefill())
+  for (const key of filled) startAnswers[key] = form[key]
+  prefilledNote.value = describePrefill(filled)
+}
+
+function hasUnsavedAnswers() {
+  return !submittedEnquiry.value && hasChangedAnswers(form, startAnswers)
+}
+
+function askToLeave() {
+  resolveLeave?.(false)
+  leaveDialogOpen.value = true
+  return new Promise(resolve => {
+    resolveLeave = resolve
+  })
+}
+
+function answerLeave(leave) {
+  leaveDialogOpen.value = false
+  resolveLeave?.(leave)
+  resolveLeave = null
+}
+
+/* A redirect to Login means the session has ended, so there is nothing to keep them for. */
+onBeforeRouteLeave(to => (to.name === 'Login' || !hasUnsavedAnswers() ? true : askToLeave()))
+
+/* Reload or closing the tab: the browser shows its own warning. */
+function warnBeforeUnload(event) {
+  if (!hasUnsavedAnswers()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
 
 const fullName = computed(() => {
   if (!customer.value) return ''
@@ -103,29 +150,22 @@ function formatRupees(value) {
   return rupeeFormatter.format(Math.round(num))
 }
 
-watch(
-  () => form.loan_type,
-  newType => {
-    fieldErrors.loan_type = ''
-    fieldErrors.loan_purpose = ''
-    const valid = getPurposesForLoanType(newType)
-    if (!valid.includes(form.loan_purpose)) {
-      form.loan_purpose = valid.length === 1 ? valid[0] : ''
-    }
-  }
-)
+function selectLoanOption(name) {
+  const option = findLoanOption(name)
+  if (!option) return
+  loanOption.value = option
+  form.loan_type = option.loanType
+  form.loan_purpose = option.purposes.length === 1 ? option.purposes[0] : ''
+  fieldErrors.loan_type = ''
+  fieldErrors.loan_purpose = ''
+}
 
 function clearFieldError(field) {
   fieldErrors[field] = ''
 }
 
 function applyCalculatorQuery() {
-  const queryType = String(route.query.loan_type || '').trim()
-  if (isValidLoanType(queryType)) {
-    form.loan_type = queryType
-    const purposes = getPurposesForLoanType(queryType)
-    form.loan_purpose = purposes.length === 1 ? purposes[0] : ''
-  }
+  selectLoanOption(String(route.query.loan_type || '').trim())
 
   const queryAmount = Number(route.query.amount)
   if (Number.isFinite(queryAmount) && queryAmount > 0) {
@@ -307,6 +347,8 @@ async function handleSubmit() {
 
   try {
     submittedEnquiry.value = await createEnquiry(payload)
+    // The remembered dashboard list is now out of date.
+    clearDashboardSnapshot()
   } catch (error) {
     errorMessage.value = getApiErrorMessage(
       error,
@@ -321,8 +363,7 @@ function startAnotherEnquiry() {
   submittedEnquiry.value = null
   errorMessage.value = ''
   step.value = 0
-  form.loan_type = LOAN_TYPES[0]
-  form.loan_purpose = ''
+  selectLoanOption(LOAN_OPTIONS[0].label)
   form.amount = ''
   form.years = ''
   form.city = ''
@@ -335,10 +376,15 @@ function startAnotherEnquiry() {
   Object.keys(fieldErrors).forEach(key => {
     fieldErrors[key] = ''
   })
+  startAnswers = { ...form }
+  prefilledNote.value = ''
+  prefillFromLastEnquiry()
 }
 
 async function handleLogout() {
   if (loggingOut.value) return
+  // Ask before ending the session; afterwards there is nothing to come back to.
+  if (hasUnsavedAnswers() && !(await askToLeave())) return
   loggingOut.value = true
   logoutError.value = ''
 
@@ -354,14 +400,20 @@ async function handleLogout() {
 
 onMounted(() => {
   applyCalculatorQuery()
-  loadCustomerProfile()
+  startAnswers = { ...form }
+  window.addEventListener('beforeunload', warnBeforeUnload)
+  loadCustomerProfile().then(prefillFromLastEnquiry)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', warnBeforeUnload)
 })
 </script>
 
 <template>
   <PortalLayout context="New loan enquiry" home-to="/dashboard">
     <template #actions>
-      <span v-if="fullName" class="fc-header__who">{{ fullName }}</span>
+      <RouterLink v-if="fullName" to="/profile" class="fc-header__who" :aria-label="`${fullName}, your profile`">{{ fullName }}</RouterLink>
       <RouterLink to="/dashboard" class="fc-btn fc-btn--secondary">My enquiries</RouterLink>
       <button type="button" class="fc-btn fc-btn--secondary" :disabled="loggingOut" @click="handleLogout">
         <LoaderCircle v-if="loggingOut" class="fc-spin" :size="16" aria-hidden="true" />
@@ -373,7 +425,7 @@ onMounted(() => {
     <template v-if="!submittedEnquiry" #nav>
       <div class="fc-card fc-nav__summary">
         <span class="fc-nav__summary-label">New enquiry</span>
-        <strong class="fc-nav__summary-title">{{ form.loan_type }}</strong>
+        <strong class="fc-nav__summary-title">{{ loanOption.label }}</strong>
         <span class="fc-nav__summary-meta">
           <template v-if="Number(form.amount) > 0">{{ formatRupees(form.amount) }}</template>
           <template v-if="Number(form.amount) > 0 && tenureMonths"> · </template>
@@ -470,14 +522,15 @@ onMounted(() => {
               <label for="loan-type" class="fc-label">Loan type</label>
               <select
                 id="loan-type"
-                v-model="form.loan_type"
+                :value="loanOption.label"
                 class="fc-input"
                 name="loan_type"
                 :aria-invalid="fieldErrors.loan_type ? 'true' : 'false'"
                 :aria-describedby="fieldErrors.loan_type ? 'loan-type-error' : undefined"
+                @change="selectLoanOption($event.target.value)"
               >
-                <option v-for="typeName in LOAN_TYPES" :key="typeName" :value="typeName">
-                  {{ typeName }}
+                <option v-for="option in LOAN_OPTIONS" :key="option.label" :value="option.label">
+                  {{ option.label }}
                 </option>
               </select>
               <p v-if="fieldErrors.loan_type" id="loan-type-error" class="fc-error">
@@ -485,7 +538,8 @@ onMounted(() => {
               </p>
             </div>
 
-            <div class="fc-field">
+            <!-- Asked only when the loan type leaves a choice. -->
+            <div v-if="loanOption.purposes.length > 1" class="fc-field">
               <label for="loan-purpose" class="fc-label">Loan purpose</label>
               <select
                 id="loan-purpose"
@@ -497,7 +551,7 @@ onMounted(() => {
                 @change="clearFieldError('loan_purpose')"
               >
                 <option value="">Select loan purpose</option>
-                <option v-for="purpose in availablePurposes" :key="purpose" :value="purpose">
+                <option v-for="purpose in loanOption.purposes" :key="purpose" :value="purpose">
                   {{ purpose }}
                 </option>
               </select>
@@ -525,7 +579,10 @@ onMounted(() => {
                 @input="clearFieldError('amount')"
               />
               <p id="loan-amount-hint" class="fc-hint">
-                <template v-if="Number(form.amount) > 0">{{ formatRupees(form.amount) }} in rupees</template>
+                <template v-if="Number(form.amount) > 0">
+                  <strong class="fc-strong">{{ formatAmountInWords(form.amount) }}</strong>
+                  <template v-if="Number(form.amount) >= 1000"> ({{ formatRupees(form.amount) }})</template>
+                </template>
                 <template v-else>Enter the required loan amount in rupees (₹).</template>
               </p>
               <p v-if="fieldErrors.amount" id="loan-amount-error" class="fc-error">
@@ -585,6 +642,10 @@ onMounted(() => {
               </div>
             </div>
           </div>
+
+          <p v-if="prefilledNote" class="fc-note" role="status">
+            {{ prefilledNote }} filled in from your last enquiry. Please check before you continue.
+          </p>
 
           <div class="fc-grid-2">
             <div class="fc-field">
@@ -723,9 +784,9 @@ onMounted(() => {
               <div class="fc-list">
                 <div class="fc-row">
                   <span class="fc-row__label">Loan type</span>
-                  <span class="fc-row__value">{{ form.loan_type }}</span>
+                  <span class="fc-row__value">{{ loanOption.label }}</span>
                 </div>
-                <div class="fc-row">
+                <div v-if="loanOption.purposes.length > 1" class="fc-row">
                   <span class="fc-row__label">Loan purpose</span>
                   <span class="fc-row__value">{{ form.loan_purpose }}</span>
                 </div>
@@ -800,6 +861,8 @@ onMounted(() => {
           </div>
         </form>
       </template>
+
+      <ConfirmLeaveDialog :open="leaveDialogOpen" @stay="answerLeave(false)" @leave="answerLeave(true)" />
     </div>
   </PortalLayout>
 </template>

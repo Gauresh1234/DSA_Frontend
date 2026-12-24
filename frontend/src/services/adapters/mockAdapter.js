@@ -5,6 +5,7 @@ import {
   isValidIncomeProfile,
   isValidIndianState,
 } from '../../config/loanCatalog.js'
+import { normaliseMobile } from '../profileDetails.js'
 
 const DEMO_USER = {
   email: 'demo@example.com',
@@ -211,6 +212,8 @@ function toCustomerSafeItem(item) {
     amount: item.amount,
     tenure_months: item.tenure_months,
     city: item.city,
+    ...(item.state && { state: item.state }),
+    ...(item.income_profile && { income_profile: item.income_profile }),
     stage: item.stage,
     stage_label: item.stage_label,
     action_needed: Boolean(item.action_needed),
@@ -247,6 +250,7 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
   let nextCustomerId = 1
   let resetEmail = null
   let resetGranted = false
+  let newEmail = null
 
   const normalise = value => String(value || '').trim().toLowerCase()
   const findUser = identifier => users.get(identifier)
@@ -331,6 +335,7 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
 
   async function logoutCustomer() {
     currentUserEmail = null
+    newEmail = null
     return { success: true, message: 'Logged out.' }
   }
 
@@ -363,6 +368,57 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
     resetGranted = false
     resetEmail = null
     return { success: true, message: 'Password changed successfully. Please log in using your new password.' }
+  }
+
+  async function updateProfile({ firstName, lastName, mobile } = {}) {
+    const user = requireCustomer()
+    const first = String(firstName || '').trim()
+    const last = String(lastName || '').trim()
+    if (first.length < 2 || last.length < 2) {
+      throw buildHttpError(417, 'First and last name must contain at least 2 characters.')
+    }
+    const number = normaliseMobile(mobile)
+    if (!number) {
+      throw buildHttpError(417, 'Enter a valid mobile number.')
+    }
+    if ([...users.values()].some(other => other !== user && normaliseMobile(other.mobile) === number)) {
+      throw buildHttpError(409, 'This mobile number is already used by another account.')
+    }
+
+    Object.assign(user, { firstName: first, lastName: last, mobile: number })
+    return { success: true, customer: mapCustomer(user) }
+  }
+
+  async function requestEmailChange({ email } = {}) {
+    requireCustomer()
+    const cleanEmail = normalise(email)
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw buildHttpError(417, 'Enter a valid email address.')
+    }
+    if (users.has(cleanEmail)) {
+      throw buildHttpError(409, 'This email address is already used by an account.')
+    }
+    newEmail = cleanEmail
+    return { success: true, message: `We sent a 6-digit code to ${cleanEmail}.` }
+  }
+
+  async function verifyEmailChange({ email, otp } = {}) {
+    const user = requireCustomer()
+    if (!newEmail || normalise(email) !== newEmail || otp !== MOCK_EMAIL_CODE) {
+      throw buildHttpError(400, 'Invalid or expired verification code.')
+    }
+
+    // The email is the account id here, so the account and its enquiries move with it.
+    const oldEmail = user.email
+    users.delete(oldEmail)
+    user.email = newEmail
+    users.set(newEmail, user)
+    for (const item of enquiries) {
+      if (item.portal_user === oldEmail) item.portal_user = newEmail
+    }
+    currentUserEmail = newEmail
+    newEmail = null
+    return { success: true, customer: mapCustomer(user) }
   }
 
   async function createEnquiry(payload = {}) {
@@ -491,6 +547,9 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
     loginCustomer,
     logoutCustomer,
     requestPasswordReset,
+    updateProfile,
+    requestEmailChange,
+    verifyEmailChange,
     createEnquiry,
     getEnquiries,
     getEnquiry,

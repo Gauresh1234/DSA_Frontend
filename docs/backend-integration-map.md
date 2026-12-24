@@ -24,7 +24,7 @@ The frontend contains two products:
 
 | Frontend part | Routes | Backend support today |
 |---|---|---|
-| Customer portal (login, register, forgot password, OTP, enquiry wizard, EMI calculator, enquiry list and details) | `/login`, `/register`, `/forgot-password`, `/verify-registration-otp`, `/dashboard`, `/enquiries/*` | **None.** Needs new backend work. |
+| Customer portal (login, register, forgot password, OTP, enquiry wizard, EMI calculator, enquiry list and details) | `/login`, `/register`, `/forgot-password`, `/verify-registration-otp`, `/dashboard`, `/profile`, `/enquiries/*` | **None.** Needs new backend work. |
 | DSA analytics (staff dashboards) | `/dashboards` | **Partial.** It already speaks Frappe, but its role names, record names and dashboard definitions do not exist in the backend (section 5). |
 
 ## 2. Decision needed (owner: whoever owns the product)

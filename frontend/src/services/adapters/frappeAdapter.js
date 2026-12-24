@@ -347,6 +347,44 @@ export function createFrappeAdapter({
     }
   }
 
+  /* Profile changes answer with the same shape as `me`, which replaces the cached customer. */
+  async function saveCustomer(name, feature, body) {
+    const payload = await frappeFetch(`${PORTAL_METHOD_PREFIX}${name}`, { method: 'POST', body, feature })
+
+    const msg = payload?.message
+    if (!msg || typeof msg !== 'object' || typeof msg.email !== 'string' || !msg.email.trim()) {
+      throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.', payload)
+    }
+
+    if (typeof msg.csrf_token === 'string' && msg.csrf_token) csrfToken = msg.csrf_token
+    const result = { success: true, customer: mapUserToCustomer(msg) }
+    setCachedCustomerSession(result.customer)
+    return result
+  }
+
+  const updateProfile = ({ firstName, lastName, mobile } = {}) => saveCustomer('update_profile', 'Changing your details', {
+    first_name: firstName,
+    last_name: lastName,
+    mobile,
+  })
+
+  const verifyEmailChange = ({ email, otp } = {}) => saveCustomer('verify_email_change', 'Changing your email', { email, otp })
+
+  async function requestEmailChange({ email } = {}) {
+    const payload = await frappeFetch(`${PORTAL_METHOD_PREFIX}request_email_change`, {
+      method: 'POST',
+      body: { email },
+      feature: 'Changing your email',
+    })
+
+    const msg = payload?.message
+    if (!msg || typeof msg !== 'object' || typeof msg.success !== 'boolean') {
+      throw buildHttpError(502, 'Unexpected response from the server. Check the Frappe site URL.', payload)
+    }
+
+    return msg
+  }
+
   async function createEnquiry(enquiryPayload) {
     const payload = await frappeFetch(`${PORTAL_METHOD_PREFIX}create_enquiry`, {
       method: 'POST',
@@ -401,6 +439,9 @@ export function createFrappeAdapter({
     loginCustomer,
     logoutCustomer,
     requestPasswordReset,
+    updateProfile,
+    requestEmailChange,
+    verifyEmailChange,
     createEnquiry,
     getEnquiries,
     getEnquiry,
