@@ -1,36 +1,15 @@
-export const LOAN_TYPES = [
-  'Home Loan',
-  'Loan Against Property',
-  'Balance Transfer',
-  'Plot',
-  'Plot + Construction',
-]
+export const LOAN_TYPES = ['Home Loan']
 
 export const LOAN_PURPOSES_BY_TYPE = {
   'Home Loan': [
-    'Purchase - Ready Property',
-    'Purchase - Under Construction',
+    'Purchase – New Property',
+    'Purchase – Resale Property',
     'Self Construction',
-    'Extension / Renovation',
-  ],
-  'Loan Against Property': [
-    'Business Expansion',
-    'Working Capital',
-    'Education',
-    'Medical',
-    'Marriage',
-    'Debt Consolidation',
-    'Other Personal Need',
-  ],
-  'Balance Transfer': [
+    'Plot Purchase',
+    'Home Extension',
     'Balance Transfer',
     'Balance Transfer + Top-up',
-  ],
-  Plot: [
-    'Plot Purchase',
-  ],
-  'Plot + Construction': [
-    'Plot Purchase + Construction',
+    'Home Loan Top-up',
   ],
 }
 
@@ -101,15 +80,13 @@ export const INDIAN_STATES = [
 ]
 
 export const LOAN_TYPE_SUMMARIES = {
-  'Home Loan': 'Buy a ready or under-construction home, build, or renovate.',
-  'Loan Against Property': 'Unlock equity in residential or commercial property.',
-  'Balance Transfer': 'Move an existing home loan for better terms or a top-up.',
-  Plot: 'Finance the purchase of a residential plot.',
-  'Plot + Construction': 'Combine plot acquisition and construction funding.',
+  'Home Loan': 'Finance your home purchase, construction, extension or existing home loan.',
 }
 
 export function getPurposesForLoanType(loanType) {
-  return LOAN_PURPOSES_BY_TYPE[loanType] ? [...LOAN_PURPOSES_BY_TYPE[loanType]] : []
+  return LOAN_PURPOSES_BY_TYPE[loanType]
+    ? [...LOAN_PURPOSES_BY_TYPE[loanType]]
+    : []
 }
 
 export function isValidLoanType(loanType) {
@@ -117,8 +94,9 @@ export function isValidLoanType(loanType) {
 }
 
 export function isValidLoanPurpose(loanType, loanPurpose) {
-  const purposes = LOAN_PURPOSES_BY_TYPE[loanType]
-  return Boolean(purposes && purposes.includes(loanPurpose))
+  return Boolean(
+    LOAN_PURPOSES_BY_TYPE[loanType]?.includes(loanPurpose)
+  )
 }
 
 export function isValidIncomeProfile(value) {

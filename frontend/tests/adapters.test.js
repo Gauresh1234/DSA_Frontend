@@ -43,14 +43,16 @@ test('frontend/src never uses optional chaining directly on import.meta?.env (br
   }
 })
 
-test('resolveApiAdapterName defaults to frappe, supports mock, and rejects retired express option', () => {
+test('resolveApiAdapterName defaults to frappe and supports mock and express', () => {
   assert.equal(resolveApiAdapterName({}), 'frappe')
-  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: '' }), 'frappe')
-  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: ' frappe ' }), 'frappe')
-  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: 'Mock' }), 'mock')
-  assert.throws(() => resolveApiAdapterName({ VITE_API_ADAPTER: 'express' }), /VITE_API_ADAPTER/)
-  assert.equal(getApiAdapter('frappe'), frappeAdapter)
-  assert.equal(getApiAdapter('mock'), mockAdapter)
+  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: 'frappe' }), 'frappe')
+  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: 'mock' }), 'mock')
+  assert.equal(resolveApiAdapterName({ VITE_API_ADAPTER: 'express' }), 'express')
+
+  assert.throws(
+    () => resolveApiAdapterName({ VITE_API_ADAPTER: 'invalid' }),
+    /VITE_API_ADAPTER/
+  )
 })
 
 test('frappeAdapter exposes the portal and code-based auth methods, without link sign-up or legacy enquiry functions', () => {

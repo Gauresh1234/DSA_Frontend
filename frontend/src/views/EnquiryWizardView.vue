@@ -69,6 +69,8 @@ const form = reactive({
   preferred_contact_method: '',
   preferred_contact_time: '',
   referral_code: '',
+outstanding_balance: '',
+top_up_amount: '',
   consentAccepted: false,
 })
 
@@ -125,7 +127,42 @@ function warnBeforeUnload(event) {
 }
 
 const availablePurposes = computed(() => getPurposesForLoanType(form.loan_type))
+const isBalanceTransfer = computed(() =>
+  ['Balance Transfer', 'Balance Transfer + Top-up']
+    .includes(form.loan_purpose)
+)
 
+const isTopUpPurpose = computed(() =>
+  ['Balance Transfer + Top-up', 'Home Loan Top-up']
+    .includes(form.loan_purpose)
+)
+
+const requiresNormalAmount = computed(() =>
+  ![
+    'Balance Transfer',
+    'Balance Transfer + Top-up',
+    'Home Loan Top-up',
+  ].includes(form.loan_purpose)
+)
+
+const calculatedLoanAmount = computed(() => {
+  switch (form.loan_purpose) {
+    case 'Balance Transfer':
+      return Number(form.outstanding_balance) || 0
+
+    case 'Balance Transfer + Top-up':
+      return (
+        (Number(form.outstanding_balance) || 0) +
+        (Number(form.top_up_amount) || 0)
+      )
+
+    case 'Home Loan Top-up':
+      return Number(form.top_up_amount) || 0
+
+    default:
+      return Number(form.amount) || 0
+  }
+})
 const fullName = computed(() => {
   if (!customer.value) return ''
   return `${customer.value.firstName || ''} ${customer.value.lastName || ''}`.trim() || customer.value.email || ''
@@ -172,7 +209,23 @@ function applyCalculatorQuery() {
     const purposes = getPurposesForLoanType(queryType)
     form.loan_purpose = purposes.length === 1 ? purposes[0] : ''
   }
+const queryPurpose = String(route.query.loan_purpose || '').trim()
 
+if (isValidLoanPurpose(form.loan_type, queryPurpose)) {
+  form.loan_purpose = queryPurpose
+}
+
+const queryOutstanding = Number(route.query.outstanding_balance)
+
+if (Number.isFinite(queryOutstanding) && queryOutstanding > 0) {
+  form.outstanding_balance = String(Math.round(queryOutstanding))
+}
+
+const queryTopUp = Number(route.query.top_up_amount)
+
+if (Number.isFinite(queryTopUp) && queryTopUp > 0) {
+  form.top_up_amount = String(Math.round(queryTopUp))
+}
   const queryAmount = Number(route.query.amount)
   if (Number.isFinite(queryAmount) && queryAmount > 0) {
     form.amount = String(Math.round(queryAmount))
@@ -210,21 +263,61 @@ function validateStepOne() {
   fieldErrors.years = ''
 
   if (!isValidLoanType(form.loan_type)) {
-    fieldErrors.loan_type = 'Select a loan type.'
+    fieldErrors.loan_type = 'Select a valid loan type.'
   }
 
   if (!isValidLoanPurpose(form.loan_type, form.loan_purpose)) {
-    fieldErrors.loan_purpose = 'Select a loan purpose.'
+    fieldErrors.loan_purpose = 'Select a valid loan purpose.'
   }
 
-  const amountValue = Number(form.amount)
-  if (!String(form.amount).trim() || !Number.isFinite(amountValue) || amountValue <= 0) {
-    fieldErrors.amount = 'Enter a loan amount greater than ₹0.'
+  const outstanding = Number(form.outstanding_balance)
+  const topUp = Number(form.top_up_amount)
+  const normalAmount = Number(form.amount)
+
+  if (requiresNormalAmount.value) {
+    if (
+      !String(form.amount).trim() ||
+      !Number.isFinite(normalAmount) ||
+      normalAmount <= 0
+    ) {
+      fieldErrors.amount = 'Enter a loan amount greater than ₹0.'
+    }
   }
 
-  const yearsValue = Number(form.years)
-  if (!String(form.years).trim() || !Number.isInteger(yearsValue) || yearsValue < 1 || yearsValue > 30) {
-    fieldErrors.years = 'Enter a tenure between 1 and 30 years (12 to 360 months).'
+  if (isBalanceTransfer.value) {
+    if (
+      !String(form.outstanding_balance).trim() ||
+      !Number.isFinite(outstanding) ||
+      outstanding <= 0
+    ) {
+      fieldErrors.amount = 'Enter the existing outstanding balance.'
+    }
+  }
+
+  if (isTopUpPurpose.value) {
+    if (
+      !String(form.top_up_amount).trim() ||
+      !Number.isFinite(topUp) ||
+      topUp <= 0
+    ) {
+      fieldErrors.amount = 'Enter a top-up amount greater than ₹0.'
+    }
+  }
+
+  if (!Number.isFinite(calculatedLoanAmount.value) ||
+      calculatedLoanAmount.value <= 0) {
+    fieldErrors.amount = 'Enter a valid loan amount.'
+  }
+
+  const years = Number(form.years)
+
+  if (
+    !String(form.years).trim() ||
+    !Number.isInteger(years) ||
+    years < 1 ||
+    years > 30
+  ) {
+    fieldErrors.years = 'Enter a tenure between 1 and 30 years.'
   }
 
   return !(
@@ -234,6 +327,7 @@ function validateStepOne() {
     fieldErrors.years
   )
 }
+   
 
 function validateStepTwo() {
   fieldErrors.city = ''
@@ -327,7 +421,7 @@ async function handleSubmit() {
   const payload = {
     loan_type: form.loan_type,
     loan_purpose: form.loan_purpose,
-    amount: Math.round(Number(form.amount)),
+    amount: Math.round(calculatedLoanAmount.value),
     tenure_months: Number(form.years) * 12,
     city: form.city.trim(),
     state: form.state,
@@ -348,6 +442,17 @@ async function handleSubmit() {
   if (cleanReferral) {
     payload.referral_code = cleanReferral
   }
+if (isBalanceTransfer.value) {
+  payload.outstanding_balance = Math.round(
+    Number(form.outstanding_balance)
+  )
+}
+
+if (isTopUpPurpose.value) {
+  payload.top_up_amount = Math.round(
+    Number(form.top_up_amount)
+  )
+}
 
   submitting.value = true
 
@@ -567,33 +672,72 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="fc-grid-2">
-            <div class="fc-field">
-              <label for="loan-amount" class="fc-label">Loan amount (₹)</label>
-              <input
-                id="loan-amount"
-                v-model="form.amount"
-                class="fc-input"
-                type="number"
-                name="amount"
-                inputmode="numeric"
-                min="1"
-                step="1"
-                placeholder="e.g. 5000000"
-                :aria-invalid="fieldErrors.amount ? 'true' : 'false'"
-                :aria-describedby="fieldErrors.amount ? 'loan-amount-error' : 'loan-amount-hint'"
-                @input="clearFieldError('amount')"
-              />
-              <p id="loan-amount-hint" class="fc-hint">
-                <template v-if="Number(form.amount) > 0">
-                  <strong class="fc-strong">{{ formatAmountInWords(form.amount) }}</strong>
-                  <template v-if="Number(form.amount) >= 1000"> ({{ formatRupees(form.amount) }})</template>
-                </template>
-                <template v-else>Enter the required loan amount in rupees (₹).</template>
-              </p>
-              <p v-if="fieldErrors.amount" id="loan-amount-error" class="fc-error">
-                <CircleAlert :size="14" aria-hidden="true" />{{ fieldErrors.amount }}
-              </p>
-            </div>
+            <!-- Normal loan amount -->
+<div v-if="requiresNormalAmount" class="fc-field">
+  <label for="loan-amount" class="fc-label">
+    Loan amount (₹)
+  </label>
+
+  <input
+    id="loan-amount"
+    v-model="form.amount"
+    class="fc-input"
+    type="number"
+    min="1"
+    step="1"
+    placeholder="e.g. 5000000"
+    @input="clearFieldError('amount')"
+  />
+</div>
+
+<!-- Outstanding balance -->
+<div v-if="isBalanceTransfer" class="fc-field">
+  <label for="outstanding-balance" class="fc-label">
+    Existing outstanding balance (₹)
+  </label>
+
+  <input
+    id="outstanding-balance"
+    v-model="form.outstanding_balance"
+    class="fc-input"
+    type="number"
+    min="1"
+    placeholder="Enter outstanding balance"
+    @input="clearFieldError('amount')"
+  />
+</div>
+
+<!-- Top-up amount -->
+<div v-if="isTopUpPurpose" class="fc-field">
+  <label for="top-up-amount" class="fc-label">
+    Additional top-up amount (₹)
+  </label>
+
+  <input
+    id="top-up-amount"
+    v-model="form.top_up_amount"
+    class="fc-input"
+    type="number"
+    min="1"
+    placeholder="Enter top-up amount"
+    @input="clearFieldError('amount')"
+  />
+</div>
+
+<div class="fc-field">
+  <label class="fc-label">Calculated loan amount</label>
+  <strong>{{ formatRupees(calculatedLoanAmount) }}</strong>
+
+  <p class="fc-hint">
+    This is the amount that will be used for your enquiry.
+  </p>
+
+  <p v-if="fieldErrors.amount" class="fc-error">
+    <CircleAlert :size="14" aria-hidden="true" />
+    {{ fieldErrors.amount }}
+  </p>
+</div>
+             
 
             <div class="fc-field">
               <label for="loan-years" class="fc-label">Preferred tenure (years)</label>

@@ -245,6 +245,24 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
     }
   }
 
+  function setCachedCustomerSession(customer) {
+    if (!customer?.email) {
+      currentUserEmail = null
+      return
+    }
+
+    const email = normalise(customer.email)
+
+    users.set(email, {
+      ...customer,
+      email,
+      firstName: customer.firstName || '',
+      lastName: customer.lastName || '',
+      mobile: customer.mobile || customer.phoneNumber || '',
+    })
+
+    currentUserEmail = email
+  }
   const pending = new Map()
   let nextCustomerId = 1
   let resetEmail = null
@@ -497,8 +515,10 @@ export function createMockAdapter({ initialSignedInEmail = null } = {}) {
     getEnquiries,
     getEnquiry,
     clearCsrfToken: () => {},
-    clearCustomerSessionCache: () => {},
-    setCachedCustomerSession: () => {},
+    clearCustomerSessionCache: () => {
+    currentUserEmail = null
+    },
+    setCachedCustomerSession,
   }
 }
 

@@ -1,26 +1,48 @@
 <script setup>
-import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import {
+  ref,
+  reactive,
+  computed,
+  watch,
+  nextTick,
+  onMounted,
+  onBeforeUnmount
+} from 'vue'
+
 import { useRoute, useRouter } from 'vue-router'
-import { CircleAlert, LoaderCircle, RotateCw, TriangleAlert } from '@lucide/vue'
+import {
+  CircleAlert,
+  LoaderCircle,
+  RotateCw,
+  TriangleAlert
+} from '@lucide/vue'
 
 import CustomerShell from '@/components/dashboard/CustomerShell.vue'
 import EnquiryCard from '@/components/dashboard/EnquiryCard.vue'
-import { LOAN_TYPES } from '@/config/loanCatalog'
-import { getApiErrorMessage, getCurrentCustomer, getEnquiries, requestPasswordReset } from '@/services/api'
+
+import {
+  getApiErrorMessage,
+  getCurrentCustomer,
+  getEnquiries,
+  requestPasswordReset
+} from '@/services/api'
+
 import {
   ENQUIRY_GROUPS,
   formatLoanAmount,
   getDefaultGroup,
   getGreeting,
   getHeroSummary,
-  groupEnquiries,
+  groupEnquiries
 } from '@/services/dashboardSummary'
+
 import {
   getSnapshotToken,
   readDashboardSnapshot,
   rememberDashboardGroup,
-  saveDashboardSnapshot,
+  saveDashboardSnapshot
 } from '@/services/dashboardSnapshot'
+
 import { startSignedInPasswordReset } from '@/services/passwordResetHandoff'
 import { getStageLabel } from '@/services/enquiryStages'
 import { logoutCustomerSession } from '@/services/session'
@@ -28,9 +50,21 @@ import { logoutCustomerSession } from '@/services/session'
 const route = useRoute()
 const router = useRouter()
 
+const rupeeFormatter = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+})
+
+function formatRupees(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num) || num <= 0) return '₹0'
+  return rupeeFormatter.format(Math.round(num))
+}
+
 const activeSection = ref('home')
 
-/* Coming back to the dashboard shows what was there at once, then refreshes it. */
+/* Dashboard snapshot */
 const restored = readDashboardSnapshot()
 
 const customer = ref(restored?.customer ?? null)
@@ -42,33 +76,44 @@ const loggingOut = ref(false)
 const logoutError = ref('')
 const enquiries = ref(restored?.enquiries ?? [])
 const activeGroup = ref(restored?.group ?? 'in_progress')
+
 const resetSending = ref(false)
 const resetRequestError = ref('')
 
-/* ------------------------------------------------------------------
- * Customer profile (from customer_portal.me) and enquiries
- * ------------------------------------------------------------------ */
-
+/* Customer profile */
 const greeting = getGreeting()
 
 const fullName = computed(() =>
-  customer.value ? `${customer.value.firstName || ''} ${customer.value.lastName || ''}`.trim() : ''
+  customer.value
+    ? `${customer.value.firstName || ''} ${customer.value.lastName || ''}`.trim()
+    : ''
 )
 
 const groups = computed(() => groupEnquiries(enquiries.value))
-const visibleEnquiries = computed(() => groups.value[activeGroup.value])
-const attentionEnquiries = computed(() => enquiries.value.filter(item => Boolean(item.action_needed)))
-const heroSummary = computed(() => getHeroSummary(enquiries.value))
+
+const visibleEnquiries = computed(
+  () => groups.value[activeGroup.value]
+)
+
+const attentionEnquiries = computed(() =>
+  enquiries.value.filter(item => Boolean(item.action_needed))
+)
+
+const heroSummary = computed(() =>
+  getHeroSummary(enquiries.value)
+)
 
 watch(activeGroup, rememberDashboardGroup)
 
-/* `quiet` refreshes behind what is already on screen. */
+/* Load customer and enquiries */
 async function loadCustomer({ quiet = false } = {}) {
   const snapshotToken = getSnapshotToken()
+
   if (!quiet) {
     loading.value = true
     enquiriesLoading.value = true
   }
+
   loadError.value = ''
   enquiryError.value = ''
 
@@ -76,14 +121,21 @@ async function loadCustomer({ quiet = false } = {}) {
     const response = await getCurrentCustomer()
 
     if (!response.success || !response.customer) {
-      router.replace({ name: 'Login', query: { redirect: route.fullPath } })
+      router.replace({
+        name: 'Login',
+        query: { redirect: route.fullPath }
+      })
       return
     }
 
     customer.value = response.customer
+
   } catch (error) {
     if (error.response?.status === 401) {
-      router.replace({ name: 'Login', query: { redirect: route.fullPath } })
+      router.replace({
+        name: 'Login',
+        query: { redirect: route.fullPath }
+      })
       return
     }
 
@@ -93,30 +145,47 @@ async function loadCustomer({ quiet = false } = {}) {
         ? 'We could not reach FinConnect. Check your connection and try again.'
         : 'Unable to load your account right now.'
     )
+
     return
+
   } finally {
     loading.value = false
   }
 
   try {
     const response = await getEnquiries()
-    enquiries.value = Array.isArray(response?.items) ? response.items : []
-    if (!quiet) activeGroup.value = getDefaultGroup(groups.value)
+
+    enquiries.value = Array.isArray(response?.items)
+      ? response.items
+      : []
+
+    if (!quiet) {
+      activeGroup.value = getDefaultGroup(groups.value)
+    }
+
     saveDashboardSnapshot(
-      { customer: customer.value, enquiries: enquiries.value, group: activeGroup.value },
+      {
+        customer: customer.value,
+        enquiries: enquiries.value,
+        group: activeGroup.value
+      },
       snapshotToken
     )
+
   } catch (error) {
     enquiries.value = []
+
     enquiryError.value = getApiErrorMessage(
       error,
       'We could not load your enquiries. Retry when the backend is available.'
     )
+
   } finally {
     enquiriesLoading.value = false
   }
 }
 
+/* Logout */
 async function handleLogout() {
   if (loggingOut.value) return
 
@@ -125,17 +194,22 @@ async function handleLogout() {
 
   try {
     const result = await logoutCustomerSession({ router })
+
     if (!result.ok) {
       logoutError.value = result.message
     }
+
   } finally {
     loggingOut.value = false
   }
 }
 
+/* Change password */
 async function handleChangePassword() {
   if (resetSending.value) return
+
   const email = customer.value?.email
+
   if (!email) {
     router.push({ name: 'ForgotPassword' })
     return
@@ -145,31 +219,38 @@ async function handleChangePassword() {
   resetRequestError.value = ''
 
   try {
-    /* Sends the code, then opens the reset page at the step where it is entered. */
-    const response = await startSignedInPasswordReset({ email, requestReset: requestPasswordReset, router })
+    const response = await startSignedInPasswordReset({
+      email,
+      requestReset: requestPasswordReset,
+      router
+    })
+
     if (response?.success === false) {
-      resetRequestError.value = response.message || 'Unable to send a verification code.'
+      resetRequestError.value =
+        response.message || 'Unable to send a verification code.'
     }
+
   } catch (error) {
     resetRequestError.value = getApiErrorMessage(
       error,
       'Unable to send a verification code right now.'
     )
+
   } finally {
     resetSending.value = false
   }
 }
 
-/* ------------------------------------------------------------------
- * Navigation
- * ------------------------------------------------------------------ */
-
+/* Navigation */
 function startEnquiry() {
   router.push({ name: 'NewEnquiry' })
 }
 
 function viewEnquiry(id) {
-  router.push({ name: 'EnquiryDetails', params: { id } })
+  router.push({
+    name: 'EnquiryDetails',
+    params: { id }
+  })
 }
 
 function goToSection(id) {
@@ -179,88 +260,209 @@ function goToSection(id) {
   }
 
   const target = document.getElementById(id)
+
   if (!target) return
 
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
-  /* Outlines the section, which shows where it is when the page cannot scroll. */
+  const reduceMotion = window.matchMedia(
+    '(prefers-reduced-motion: reduce)'
+  ).matches
+
+  target.scrollIntoView({
+    behavior: reduceMotion ? 'auto' : 'smooth',
+    block: 'start'
+  })
+
   target.focus({ preventScroll: true })
   activeSection.value = id
 }
 
-/* Section links from other pages arrive as /dashboard#profile. */
 async function openLinkedSection() {
   const id = route.hash.slice(1)
+
   if (!id || !customer.value) return
+
   await nextTick()
+
   goToSection(id)
+
   router.replace({ name: 'CustomerDashboard' })
 }
 
+/* Scroll handling */
 let lastScrollY = 0
 
 function handleScroll() {
-  if (window.scrollY < lastScrollY && window.scrollY < 40) activeSection.value = 'home'
+  if (window.scrollY < lastScrollY && window.scrollY < 40) {
+    activeSection.value = 'home'
+  }
+
   lastScrollY = window.scrollY
 }
 
-/* ------------------------------------------------------------------
- * EMI calculator (illustrative maths only, no offers)
- * ------------------------------------------------------------------ */
+/* --------------------------------------------------
+   HOME LOAN EMI CALCULATOR
+-------------------------------------------------- */
 
-const calculatorLoanTypes = LOAN_TYPES
+const calculatorPurposes = [
+  'Purchase – New Property',
+  'Purchase – Resale Property',
+  'Self Construction',
+  'Plot Purchase',
+  'Home Extension',
+  'Balance Transfer',
+  'Balance Transfer + Top-up',
+  'Home Loan Top-up'
+]
+
+const selectedProduct = ref('Home Loan')
+
+const selectedPurpose = ref(calculatorPurposes[0])
+
+const calc = reactive({
+  amount: 2500000,
+  outstandingBalance: 2000000,
+  topUpAmount: 500000,
+  rate: 8.75,
+  years: 20
+})
 
 const LIMITS = {
-  amount: { min: 0, max: 10000000, step: 10000 },
-  rate: { min: 0, max: 24, step: 0.1 },
-  years: { min: 1, max: 30, step: 1 },
-}
+  amount: {
+    min: 0,
+    max: 10000000,
+    step: 10000
+  },
 
-const selectedProduct = ref(LOAN_TYPES[0])
-const calc = reactive({ amount: 2500000, rate: 8.75, years: 20 })
+  rate: {
+    min: 0,
+    max: 24,
+    step: 0.1
+  },
+
+  years: {
+    min: 1,
+    max: 30,
+    step: 1
+  }
+}
 
 function clamp(value, { min, max }) {
-  return Math.min(max, Math.max(min, Number(value) || min))
+  return Math.min(
+    max,
+    Math.max(min, Number(value) || min)
+  )
 }
 
+/* Purpose-specific principal calculation */
+const calculatedPrincipal = computed(() => {
+  switch (selectedPurpose.value) {
+
+    case 'Balance Transfer':
+      return Number(calc.outstandingBalance) || 0
+
+    case 'Balance Transfer + Top-up':
+      return (
+        (Number(calc.outstandingBalance) || 0) +
+        (Number(calc.topUpAmount) || 0)
+      )
+
+    case 'Home Loan Top-up':
+      return Number(calc.topUpAmount) || 0
+
+    default:
+      return Number(calc.amount) || 0
+  }
+})
+
+/* EMI calculation */
 const emi = computed(() => {
-  if (!(Number(calc.amount) > 0 && Number(calc.rate) > 0 && Number(calc.years) > 0)) {
-    return { months: 0, monthly: 0, total: 0, interest: 0 }
+  const principal = calculatedPrincipal.value
+  const rate = Number(calc.rate)
+  const years = Number(calc.years)
+
+  if (
+    principal <= 0 ||
+    rate < 0 ||
+    years <= 0
+  ) {
+    return {
+      months: 0,
+      monthly: 0,
+      total: 0,
+      interest: 0
+    }
   }
 
-  const principal = clamp(calc.amount, LIMITS.amount)
-  const months = clamp(calc.years, LIMITS.years) * 12
-  const monthlyRate = clamp(calc.rate, LIMITS.rate) / 12 / 100
+  const months = clamp(years, LIMITS.years) * 12
+
+  const monthlyRate =
+    clamp(rate, LIMITS.rate) / 12 / 100
 
   const monthly = monthlyRate === 0
     ? principal / months
-    : (principal * monthlyRate * (1 + monthlyRate) ** months) / ((1 + monthlyRate) ** months - 1)
+    : (
+        principal *
+        monthlyRate *
+        (1 + monthlyRate) ** months
+      ) / (
+        (1 + monthlyRate) ** months - 1
+      )
 
   const total = monthly * months
 
-  return { months, monthly, total, interest: total - principal }
+  return {
+    months,
+    monthly,
+    total,
+    interest: total - principal
+  }
 })
 
-const rupee = new Intl.NumberFormat('en-IN', {
-  style: 'currency',
-  currency: 'INR',
-  maximumFractionDigits: 0,
-})
+/* Start enquiry with calculated values */
+function startEnquiryWithEstimate() {
+  const query = {
+    loan_type: 'Home Loan',
+    loan_purpose: selectedPurpose.value,
+    amount: String(Math.round(calculatedPrincipal.value)),
+    years: String(Math.round(Number(calc.years)))
+  }
 
-function formatRupees(value) {
-  return rupee.format(Math.round(value))
+  if (
+    selectedPurpose.value === 'Balance Transfer' ||
+    selectedPurpose.value === 'Balance Transfer + Top-up'
+  ) {
+    query.outstanding_balance =
+      String(calc.outstandingBalance)
+  }
+
+  if (
+    selectedPurpose.value === 'Balance Transfer + Top-up' ||
+    selectedPurpose.value === 'Home Loan Top-up'
+  ) {
+    query.top_up_amount = String(calc.topUpAmount)
+  }
+
+  router.push({
+    name: 'NewEnquiry',
+    query
+  })
 }
 
-/* Animated EMI figure: counts to the new value when inputs change. */
+/* Animated EMI display */
 const shownEmi = ref(0)
+
 let emiFrame = 0
 
 watch(
   () => emi.value.monthly,
+
   target => {
     cancelAnimationFrame(emiFrame)
 
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const reduceMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches
+
     const from = shownEmi.value
 
     if (reduceMotion || !from) {
@@ -272,35 +474,46 @@ watch(
     const duration = 450
 
     const tick = now => {
-      const progress = Math.min(1, (now - started) / duration)
+      const progress = Math.min(
+        1,
+        (now - started) / duration
+      )
+
       const eased = 1 - (1 - progress) ** 3
-      shownEmi.value = from + (target - from) * eased
-      if (progress < 1) emiFrame = requestAnimationFrame(tick)
+
+      shownEmi.value =
+        from + (target - from) * eased
+
+      if (progress < 1) {
+        emiFrame = requestAnimationFrame(tick)
+      }
     }
 
     emiFrame = requestAnimationFrame(tick)
   },
+
   { immediate: true }
 )
 
-function startEnquiryWithEstimate() {
-  const query = { loan_type: selectedProduct.value }
-  if (Number(calc.amount) > 0) query.amount = String(Math.round(Number(calc.amount)))
-  if (Number(calc.years) >= 1 && Number(calc.years) <= 30) query.years = String(Math.round(Number(calc.years)))
-  router.push({ name: 'NewEnquiry', query })
-}
-
+/* Lifecycle */
 onMounted(() => {
-  window.addEventListener('scroll', handleScroll, { passive: true })
-  loadCustomer({ quiet: Boolean(restored) }).then(openLinkedSection)
+  window.addEventListener(
+    'scroll',
+    handleScroll,
+    { passive: true }
+  )
+
+  loadCustomer({
+    quiet: Boolean(restored)
+  }).then(openLinkedSection)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', handleScroll)
+
   cancelAnimationFrame(emiFrame)
 })
 </script>
-
 <template>
   <CustomerShell
     :customer="customer"
@@ -310,22 +523,40 @@ onBeforeUnmount(() => {
     @logout="handleLogout"
   >
     <!-- Loading -->
-    <div v-if="loading" class="db-skeleton" role="status" aria-label="Loading your account">
+    <div
+      v-if="loading"
+      class="db-skeleton"
+      role="status"
+      aria-label="Loading your account"
+    >
       <div class="db-skeleton__hero"></div>
       <div class="db-skeleton__block"></div>
     </div>
 
     <!-- Error -->
-    <div v-else-if="loadError" class="db-card fc-stack-s" role="alert">
+    <div
+      v-else-if="loadError"
+      class="db-card fc-stack-s"
+      role="alert"
+    >
       <div class="fc-alert fc-alert--error">
         <CircleAlert :size="18" aria-hidden="true" />
+
         <div>
-          <p class="fc-alert__title">Your account didn't load</p>
+          <p class="fc-alert__title">
+            Your account didn't load
+          </p>
+
           <p>{{ loadError }}</p>
         </div>
       </div>
+
       <div>
-        <button type="button" class="fc-btn" @click="loadCustomer">
+        <button
+          type="button"
+          class="fc-btn"
+          @click="loadCustomer"
+        >
           <RotateCw :size="16" aria-hidden="true" />
           Try again
         </button>
@@ -333,224 +564,589 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else-if="customer">
-      <div v-if="logoutError" class="fc-alert fc-alert--error" role="alert">
+
+      <!-- Logout error -->
+      <div
+        v-if="logoutError"
+        class="fc-alert fc-alert--error"
+        role="alert"
+      >
         <CircleAlert :size="18" aria-hidden="true" />
         <p>{{ logoutError }}</p>
       </div>
 
-      <section id="home" class="db-hero" tabindex="-1" aria-labelledby="home-title">
+      <!-- Dashboard Hero -->
+      <section
+        id="home"
+        class="db-hero"
+        tabindex="-1"
+        aria-labelledby="home-title"
+      >
         <div>
-          <h1 id="home-title">{{ greeting }}<template v-if="customer.firstName">, {{ customer.firstName }}</template></h1>
-          <p v-if="!enquiriesLoading && !enquiryError">{{ heroSummary }}</p>
+          <h1 id="home-title">
+            {{ greeting }}
+            <template v-if="customer.firstName">
+              , {{ customer.firstName }}
+            </template>
+          </h1>
+
+          <p v-if="!enquiriesLoading && !enquiryError">
+            {{ heroSummary }}
+          </p>
         </div>
-        <button type="button" class="fc-btn db-hero__cta" @click="startEnquiry()">+ New enquiry</button>
+
+        <button
+          type="button"
+          class="fc-btn db-hero__cta"
+          @click="startEnquiry"
+        >
+          + New enquiry
+        </button>
       </section>
 
-      <section v-if="attentionEnquiries.length" aria-labelledby="attention-title">
+      <!-- Needs Attention -->
+      <section
+        v-if="attentionEnquiries.length"
+        aria-labelledby="attention-title"
+      >
         <div class="db-label">
-          <h2 id="attention-title" class="fc-h2">Needs your attention</h2>
-          <span class="db-count">{{ attentionEnquiries.length }}</span>
+          <h2 id="attention-title" class="fc-h2">
+            Needs your attention
+          </h2>
+
+          <span class="db-count">
+            {{ attentionEnquiries.length }}
+          </span>
         </div>
+
         <div class="db-todo">
-          <article v-for="item in attentionEnquiries" :key="item.id" class="db-task">
-            <span class="db-task__icon"><TriangleAlert :size="20" aria-hidden="true" /></span>
+          <article
+            v-for="item in attentionEnquiries"
+            :key="item.id"
+            class="db-task"
+          >
+            <span class="db-task__icon">
+              <TriangleAlert
+                :size="20"
+                aria-hidden="true"
+              />
+            </span>
+
             <div>
               <h3>{{ getStageLabel(item) }}</h3>
-              <p>{{ item.loan_type }}, {{ formatLoanAmount(item.amount) }}. Our team needs details or documents and will contact you directly.</p>
-              <button type="button" class="db-task__button" @click="viewEnquiry(item.id)">View details</button>
+
+              <p>
+                {{ item.loan_type }},
+                {{ formatLoanAmount(item.amount) }}.
+                Our team needs details or documents and
+                will contact you directly.
+              </p>
+
+              <button
+                type="button"
+                class="db-task__button"
+                @click="viewEnquiry(item.id)"
+              >
+                View details
+              </button>
             </div>
           </article>
         </div>
       </section>
 
+      <!-- Main Dashboard Columns -->
       <div class="db-cols">
-        <!-- My enquiries -->
-        <section class="db-enquiries" aria-label="My enquiries">
-          <div v-if="enquiriesLoading" class="db-card db-status" role="status">
-            <LoaderCircle class="fc-spin" :size="18" aria-hidden="true" />
+
+        <!-- My Enquiries -->
+        <section
+          class="db-enquiries"
+          aria-label="My enquiries"
+        >
+          <div
+            v-if="enquiriesLoading"
+            class="db-card db-status"
+            role="status"
+          >
+            <LoaderCircle
+              class="fc-spin"
+              :size="18"
+              aria-hidden="true"
+            />
+
             Loading your enquiries…
           </div>
 
-          <div v-else-if="enquiryError" class="db-card fc-stack-s" role="alert">
+          <div
+            v-else-if="enquiryError"
+            class="db-card fc-stack-s"
+            role="alert"
+          >
             <div class="fc-alert fc-alert--error">
-              <CircleAlert :size="18" aria-hidden="true" />
+              <CircleAlert
+                :size="18"
+                aria-hidden="true"
+              />
+
               <div>
-                <p class="fc-alert__title">My enquiries could not load</p>
+                <p class="fc-alert__title">
+                  My enquiries could not load
+                </p>
+
                 <p>{{ enquiryError }}</p>
               </div>
             </div>
+
             <div>
-              <button type="button" class="fc-btn fc-btn--secondary" @click="loadCustomer">Try again</button>
+              <button
+                type="button"
+                class="fc-btn fc-btn--secondary"
+                @click="loadCustomer"
+              >
+                Try again
+              </button>
             </div>
           </div>
 
-          <div v-else-if="!enquiries.length" class="db-card db-empty">
+          <!-- Empty State -->
+          <div
+            v-else-if="!enquiries.length"
+            class="db-card db-empty"
+          >
             <h2>Start your first loan enquiry</h2>
+
             <ol class="db-how">
-              <li><em aria-hidden="true">1</em><b>Tell us what you need</b>Loan type, amount and city.</li>
-              <li><em aria-hidden="true">2</em><b>We review it</b>Our team checks your details.</li>
-              <li><em aria-hidden="true">3</em><b>Follow every step</b>See the stage of your enquiry here.</li>
+              <li>
+                <em aria-hidden="true">1</em>
+                <b>Tell us what you need</b>
+                Loan type, amount and city.
+              </li>
+
+              <li>
+                <em aria-hidden="true">2</em>
+                <b>We review it</b>
+                Our team checks your details.
+              </li>
+
+              <li>
+                <em aria-hidden="true">3</em>
+                <b>Follow every step</b>
+                See the stage of your enquiry here.
+              </li>
             </ol>
-            <button type="button" class="fc-btn" @click="startEnquiry()">+ New enquiry</button>
+
+            <button
+              type="button"
+              class="fc-btn"
+              @click="startEnquiry"
+            >
+              + New enquiry
+            </button>
           </div>
 
+          <!-- Enquiry List -->
           <template v-else>
             <div class="db-enquiries__head">
-              <h2 class="fc-h2">My enquiries</h2>
-              <div class="db-filter" role="group" aria-label="Filter enquiries">
+              <h2 class="fc-h2">
+                My enquiries
+              </h2>
+
+              <div
+                class="db-filter"
+                role="group"
+                aria-label="Filter enquiries"
+              >
                 <button
                   v-for="group in ENQUIRY_GROUPS"
                   :key="group.key"
                   type="button"
-                  :class="{ 'is-on': activeGroup === group.key }"
+                  :class="{
+                    'is-on': activeGroup === group.key
+                  }"
                   :aria-pressed="activeGroup === group.key"
                   @click="activeGroup = group.key"
                 >
-                  {{ group.label }} {{ groups[group.key].length }}
+                  {{ group.label }}
+                  {{ groups[group.key].length }}
                 </button>
               </div>
             </div>
 
-            <EnquiryCard v-for="item in visibleEnquiries" :key="item.id" :enquiry="item" @open="viewEnquiry" />
-            <p v-if="!visibleEnquiries.length" class="db-card db-status">No enquiries here yet.</p>
+            <EnquiryCard
+              v-for="item in visibleEnquiries"
+              :key="item.id"
+              :enquiry="item"
+              @open="viewEnquiry"
+            />
+
+            <p
+              v-if="!visibleEnquiries.length"
+              class="db-card db-status"
+            >
+              No enquiries here yet.
+            </p>
           </template>
         </section>
 
+        <!-- Right Sidebar -->
         <div class="db-side">
-          <!-- Calculator -->
-          <section id="calculator" class="db-card" tabindex="-1" aria-labelledby="calculator-title">
-            <h2 id="calculator-title" class="fc-h2">Plan your EMI</h2>
 
+          <!-- EMI Calculator -->
+          <section
+            id="calculator"
+            class="db-card"
+            tabindex="-1"
+            aria-labelledby="calculator-title"
+          >
+            <h2 id="calculator-title" class="fc-h2">
+              Plan your EMI
+            </h2>
+
+            <!-- Fixed Loan Type -->
             <div class="db-field">
-              <label for="calc-type">Loan type</label>
-              <select id="calc-type" v-model="selectedProduct" class="fc-input">
-                <option v-for="name in calculatorLoanTypes" :key="name" :value="name">{{ name }}</option>
+              <label for="calc-type">
+                Loan type
+              </label>
+
+              <input
+                id="calc-type"
+                class="fc-input"
+                value="Home Loan"
+                readonly
+              />
+            </div>
+
+            <!-- Loan Purpose -->
+            <div class="db-field">
+              <label for="calc-purpose">
+                Loan purpose
+              </label>
+
+              <select
+                id="calc-purpose"
+                v-model="selectedPurpose"
+                class="fc-input"
+              >
+                <option
+                  v-for="purpose in calculatorPurposes"
+                  :key="purpose"
+                  :value="purpose"
+                >
+                  {{ purpose }}
+                </option>
               </select>
             </div>
 
-            <div class="db-field">
+            <!-- Normal Loan Amount -->
+            <div
+              v-if="![
+                'Balance Transfer',
+                'Balance Transfer + Top-up',
+                'Home Loan Top-up'
+              ].includes(selectedPurpose)"
+              class="db-field"
+            >
               <div class="db-field__top">
-                <label for="calc-amount">Amount (₹) <b>{{ formatLoanAmount(calc.amount) }}</b></label>
+                <label for="calc-amount">
+                  Loan amount (₹)
+                  <b>
+                    {{ formatLoanAmount(calc.amount) }}
+                  </b>
+                </label>
+
                 <input
                   id="calc-amount"
                   v-model.number="calc.amount"
                   class="db-exact"
                   type="number"
-                  inputmode="numeric"
-                  :min="LIMITS.amount.min"
-                  :max="LIMITS.amount.max"
-                  :step="LIMITS.amount.step"
+                  min="0"
+                  max="10000000"
+                  step="10000"
                 />
               </div>
+
               <input
                 v-model.number="calc.amount"
                 class="db-range"
                 type="range"
                 aria-label="Loan amount slider"
-                :min="LIMITS.amount.min"
-                :max="LIMITS.amount.max"
-                :step="LIMITS.amount.step"
+                min="0"
+                max="10000000"
+                step="10000"
               />
             </div>
 
+            <!-- Outstanding Balance -->
+            <div
+              v-if="[
+                'Balance Transfer',
+                'Balance Transfer + Top-up'
+              ].includes(selectedPurpose)"
+              class="db-field"
+            >
+              <div class="db-field__top">
+                <label for="calc-outstanding">
+                  Outstanding balance (₹)
+                  <b>
+                    {{ formatLoanAmount(calc.outstandingBalance) }}
+                  </b>
+                </label>
+
+                <input
+                  id="calc-outstanding"
+                  v-model.number="calc.outstandingBalance"
+                  class="db-exact"
+                  type="number"
+                  min="0"
+                  max="10000000"
+                  step="10000"
+                />
+              </div>
+
+              <input
+                v-model.number="calc.outstandingBalance"
+                class="db-range"
+                type="range"
+                aria-label="Outstanding balance slider"
+                min="0"
+                max="10000000"
+                step="10000"
+              />
+            </div>
+
+            <!-- Top-up Amount -->
+            <div
+              v-if="[
+                'Balance Transfer + Top-up',
+                'Home Loan Top-up'
+              ].includes(selectedPurpose)"
+              class="db-field"
+            >
+              <div class="db-field__top">
+                <label for="calc-topup">
+                  Top-up amount (₹)
+                  <b>
+                    {{ formatLoanAmount(calc.topUpAmount) }}
+                  </b>
+                </label>
+
+                <input
+                  id="calc-topup"
+                  v-model.number="calc.topUpAmount"
+                  class="db-exact"
+                  type="number"
+                  min="0"
+                  max="10000000"
+                  step="10000"
+                />
+              </div>
+
+              <input
+                v-model.number="calc.topUpAmount"
+                class="db-range"
+                type="range"
+                aria-label="Top-up amount slider"
+                min="0"
+                max="10000000"
+                step="10000"
+              />
+            </div>
+
+            <!-- Calculated Principal -->
+            <div class="db-fine">
+              Calculated loan amount:
+              <strong>
+                {{ formatLoanAmount(calculatedPrincipal) }}
+              </strong>
+            </div>
+
+            <!-- Interest Rate -->
             <div class="db-field">
               <div class="db-field__top">
-                <label for="calc-rate">Interest rate (%)</label>
+                <label for="calc-rate">
+                  Interest rate (%)
+                </label>
+
                 <input
                   id="calc-rate"
                   v-model.number="calc.rate"
                   class="db-exact db-exact--short"
                   type="number"
-                  inputmode="decimal"
-                  :min="LIMITS.rate.min"
-                  :max="LIMITS.rate.max"
-                  :step="LIMITS.rate.step"
+                  min="0"
+                  max="24"
+                  step="0.1"
                 />
               </div>
+
               <input
                 v-model.number="calc.rate"
                 class="db-range"
                 type="range"
                 aria-label="Interest rate slider"
-                :min="LIMITS.rate.min"
-                :max="LIMITS.rate.max"
-                :step="LIMITS.rate.step"
+                min="0"
+                max="24"
+                step="0.1"
               />
             </div>
 
+            <!-- Tenure -->
             <div class="db-field">
               <div class="db-field__top">
-                <label for="calc-years">Tenure (years)</label>
+                <label for="calc-years">
+                  Tenure (years)
+                </label>
+
                 <input
                   id="calc-years"
                   v-model.number="calc.years"
                   class="db-exact db-exact--short"
                   type="number"
-                  inputmode="numeric"
-                  :min="LIMITS.years.min"
-                  :max="LIMITS.years.max"
-                  :step="LIMITS.years.step"
+                  min="1"
+                  max="30"
+                  step="1"
                 />
               </div>
+
               <input
                 v-model.number="calc.years"
                 class="db-range"
                 type="range"
                 aria-label="Tenure slider"
-                :min="LIMITS.years.min"
-                :max="LIMITS.years.max"
-                :step="LIMITS.years.step"
+                min="1"
+                max="30"
+                step="1"
               />
             </div>
 
-            <div class="db-result" aria-live="polite">
+            <!-- EMI Results -->
+            <div
+              class="db-result"
+              aria-live="polite"
+            >
               <span>Monthly payment</span>
-              <strong>{{ formatRupees(shownEmi) }}</strong>
-              <span>for {{ emi.months }} months</span>
-              <span>Total interest {{ formatRupees(emi.interest) }}</span>
-              <span>Total repayment {{ formatRupees(emi.total) }}</span>
+
+              <strong>
+                {{ formatRupees(shownEmi) }}
+              </strong>
+
+              <span>
+                for {{ emi.months }} months
+              </span>
+
+              <span>
+                Total interest
+                {{ formatRupees(emi.interest) }}
+              </span>
+
+              <span>
+                Total repayment
+                {{ formatRupees(emi.total) }}
+              </span>
             </div>
 
-            <button type="button" class="fc-btn fc-btn--block db-calc__start" @click="startEnquiryWithEstimate">
+            <button
+              type="button"
+              class="fc-btn fc-btn--block db-calc__start"
+              @click="startEnquiryWithEstimate"
+            >
               Start an enquiry with these values
             </button>
-            <p class="db-fine">An estimate only. Your lending partner sets the final rate and tenure after an eligibility check.</p>
+
+            <p class="db-fine">
+              An estimate only. Your lending partner sets
+              the final rate and tenure after an eligibility
+              check.
+            </p>
           </section>
 
-          <!-- Profile -->
-          <section id="profile" class="db-card" tabindex="-1" aria-labelledby="profile-title">
-            <h2 id="profile-title" class="fc-h2">Your details</h2>
+          <!-- Customer Profile -->
+          <section
+            id="profile"
+            class="db-card"
+            tabindex="-1"
+            aria-labelledby="profile-title"
+          >
+            <h2 id="profile-title" class="fc-h2">
+              Your details
+            </h2>
+
             <dl class="db-details">
-              <div><dt>Full name</dt><dd>{{ fullName }}</dd></div>
-              <div><dt>Email</dt><dd>{{ customer.email }}</dd></div>
-              <div><dt>Mobile</dt><dd>{{ customer.mobile || 'Not provided' }}</dd></div>
+              <div>
+                <dt>Full name</dt>
+                <dd>{{ fullName }}</dd>
+              </div>
+
+              <div>
+                <dt>Email</dt>
+                <dd>{{ customer.email }}</dd>
+              </div>
+
+              <div>
+                <dt>Mobile</dt>
+                <dd>
+                  {{ customer.mobile || 'Not provided' }}
+                </dd>
+              </div>
+
               <div>
                 <dt>Password</dt>
+
                 <dd>
-                  <button type="button" class="fc-link" :disabled="resetSending" @click="handleChangePassword">
-                    {{ resetSending ? 'Sending code…' : 'Change password' }}
+                  <button
+                    type="button"
+                    class="fc-link"
+                    :disabled="resetSending"
+                    @click="handleChangePassword"
+                  >
+                    {{
+                      resetSending
+                        ? 'Sending code…'
+                        : 'Change password'
+                    }}
                   </button>
                 </dd>
               </div>
             </dl>
-            <div v-if="resetRequestError" class="fc-alert fc-alert--error" role="alert">
-              <CircleAlert :size="18" aria-hidden="true" />
+
+            <div
+              v-if="resetRequestError"
+              class="fc-alert fc-alert--error"
+              role="alert"
+            >
+              <CircleAlert
+                :size="18"
+                aria-hidden="true"
+              />
+
               <p>{{ resetRequestError }}</p>
             </div>
-            <p class="db-fine">To change your name, email or mobile number, contact FinConnect support.</p>
+
+            <p class="db-fine">
+              To change your name, email or mobile number,
+              contact FinConnect support.
+            </p>
           </section>
 
+          <!-- Help -->
           <div class="db-help">
             <b>Need help?</b>
-            <p>Verification, passwords and locked accounts.</p>
-            <RouterLink to="/help" class="fc-link">Open the help centre →</RouterLink>
+
+            <p>
+              Verification, passwords and locked accounts.
+            </p>
+
+            <RouterLink
+              to="/help"
+              class="fc-link"
+            >
+              Open the help centre →
+            </RouterLink>
           </div>
+
         </div>
       </div>
     </template>
   </CustomerShell>
 </template>
-
 <style scoped>
 /* ---------- Sections ---------- */
 
@@ -586,7 +1182,12 @@ onBeforeUnmount(() => {
   padding: 30px 32px;
   border-radius: 22px;
   color: #FFFFFF;
-  background: radial-gradient(120% 160% at 100% 0%, var(--fc-blue) 0%, var(--fc-navy-2) 45%, var(--fc-navy) 100%);
+  background: radial-gradient(
+    120% 160% at 100% 0%,
+    var(--fc-blue) 0%,
+    var(--fc-navy-2) 45%,
+    var(--fc-navy) 100%
+  );
 }
 
 .db-hero h1 {
@@ -935,7 +1536,12 @@ onBeforeUnmount(() => {
 
 .db-skeleton div {
   border-radius: 18px;
-  background: linear-gradient(90deg, #E9ECF1 0%, #F3F5F8 50%, #E9ECF1 100%);
+  background: linear-gradient(
+    90deg,
+    #E9ECF1 0%,
+    #F3F5F8 50%,
+    #E9ECF1 100%
+  );
   background-size: 200% 100%;
   animation: db-shimmer 1.2s linear infinite;
 }
@@ -949,7 +1555,9 @@ onBeforeUnmount(() => {
 }
 
 @keyframes db-shimmer {
-  to { background-position: -200% 0; }
+  to {
+    background-position: -200% 0;
+  }
 }
 
 /* ---------- Responsive ---------- */
@@ -974,7 +1582,6 @@ onBeforeUnmount(() => {
     width: 100%;
   }
 
-  /* Swipe through the items instead of pushing the enquiries far down. */
   .db-todo {
     grid-template-columns: none;
     grid-auto-columns: 86%;
